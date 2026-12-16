@@ -1,0 +1,23 @@
+# Design references (not engine source)
+/Concept - Arts/
+
+# External tool repos and checkouts
+/blender-mcp/
+/ninja/
+/Game/ninja/
+/Game/git-assets/
+
+# vcpkg bootstrap and build output
+/Game/.vcpkg/
+/Game/out/
+
+# Engine binary assets (baked locally, ~8.7 GB)
+/Game/assets/
+
+# Editor and OS noise
+**/.vs/
+**/CMakeUserPresets.json
+*.log
+*.swp
+.DS_Store
+Thumbs.db

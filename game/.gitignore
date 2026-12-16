@@ -1,0 +1,5 @@
+/.vcpkg/
+/out/
+/.vs/
+/CMakeUserPresets.json
+*.log

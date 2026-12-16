@@ -1,0 +1,121 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, r32f) uniform image2D hiz0;
+layout(set = 0, binding = 1, r32f) uniform image2D hiz1;
+layout(set = 0, binding = 2, r32f) uniform image2D hiz2;
+layout(set = 0, binding = 3, r32f) uniform image2D hiz3;
+layout(set = 0, binding = 4, r32f) uniform image2D hiz4;
+layout(set = 0, binding = 5, r32f) uniform image2D hiz5;
+layout(set = 0, binding = 6, r32f) uniform image2D hiz6;
+layout(set = 0, binding = 7, r32f) uniform image2D hiz7;
+layout(set = 0, binding = 8, r32f) uniform image2D hiz8;
+layout(set = 0, binding = 9, r32f) uniform image2D hiz9;
+layout(set = 0, binding = 10) uniform sampler2D depthSampler;
+
+layout(push_constant) uniform HiZPush {
+    int level;
+} hiZ;
+
+void main() {
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+
+    if (hiZ.level == 0) {
+        // Level 0: copy from depth buffer (reversed depth, closer = smaller value)
+        ivec2 size = imageSize(hiz0);
+        if (coord.x >= size.x || coord.y >= size.y) return;
+        float d = texture(depthSampler, (vec2(coord) + 0.5) / vec2(size)).r;
+        imageStore(hiz0, coord, vec4(d));
+    } else if (hiZ.level == 1) {
+        ivec2 size = imageSize(hiz0);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz0, c).r;
+        float d1 = imageLoad(hiz0, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz0, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz0, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz1, coord, vec4(minD));
+    } else if (hiZ.level == 2) {
+        ivec2 size = imageSize(hiz1);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz1, c).r;
+        float d1 = imageLoad(hiz1, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz1, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz1, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz2, coord, vec4(minD));
+    } else if (hiZ.level == 3) {
+        ivec2 size = imageSize(hiz2);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz2, c).r;
+        float d1 = imageLoad(hiz2, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz2, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz2, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz3, coord, vec4(minD));
+    } else if (hiZ.level == 4) {
+        ivec2 size = imageSize(hiz3);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz3, c).r;
+        float d1 = imageLoad(hiz3, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz3, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz3, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz4, coord, vec4(minD));
+    } else if (hiZ.level == 5) {
+        ivec2 size = imageSize(hiz4);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz4, c).r;
+        float d1 = imageLoad(hiz4, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz4, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz4, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz5, coord, vec4(minD));
+    } else if (hiZ.level == 6) {
+        ivec2 size = imageSize(hiz5);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz5, c).r;
+        float d1 = imageLoad(hiz5, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz5, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz5, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz6, coord, vec4(minD));
+    } else if (hiZ.level == 7) {
+        ivec2 size = imageSize(hiz6);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz6, c).r;
+        float d1 = imageLoad(hiz6, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz6, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz6, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz7, coord, vec4(minD));
+    } else if (hiZ.level == 8) {
+        ivec2 size = imageSize(hiz7);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz7, c).r;
+        float d1 = imageLoad(hiz7, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz7, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz7, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz8, coord, vec4(minD));
+    } else if (hiZ.level == 9) {
+        ivec2 size = imageSize(hiz8);
+        ivec2 c = coord * 2;
+        if (c.x >= size.x || c.y >= size.y) return;
+        float d0 = imageLoad(hiz8, c).r;
+        float d1 = imageLoad(hiz8, ivec2(c.x + 1, c.y)).r;
+        float d2 = imageLoad(hiz8, ivec2(c.x, c.y + 1)).r;
+        float d3 = imageLoad(hiz8, ivec2(c.x + 1, c.y + 1)).r;
+        float minD = min(min(d0, d1), min(d2, d3));
+        imageStore(hiz9, coord, vec4(minD));
+    }
+}

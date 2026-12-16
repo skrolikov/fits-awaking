@@ -1,0 +1,12 @@
+{
+  "name": "fits-bake-trees",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bake": "node --import ./register.mjs bake.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.2",
+    "three": "^0.167.1"
+  }
+}

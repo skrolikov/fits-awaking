@@ -1,0 +1,15 @@
+{
+  "name": "fire-in-the-sky",
+  "version-string": "0.3.0",
+  "builtin-baseline": "9e593bb18ea69cc5095e012465dcd675a822ed0d",
+  "dependencies": [
+    { "name": "sdl3", "default-features": false, "features": ["vulkan"] },
+    "volk",
+    "vulkan-memory-allocator",
+    "glm",
+    "spdlog",
+    "joltphysics",
+    "openfbx",
+    "catch2"
+  ]
+}
