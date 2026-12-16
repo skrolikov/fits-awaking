@@ -1,5 +1,7 @@
 # FITS project facts
 
+- Stable rendering baseline (16.12.2026, commit `18f4548`): 141/141 unit tests, Vulkan smoke orbit -> surface -> cave entrance -> cave interior -> character -> moon -> orbit at 1624 frames, 0 validation errors. The compact single-layer `planet.frag` renders F2; `planet-detailed.frag` exists in the tree but is NOT bound to any pipeline. Re-enabling it "directly" reproduces the Intel Arc TDR crash. See `docs/architecture/STABLE_BASELINE.md` and `docs/architecture/RENDERING_STACK.md`.
+- Target folder structure (`engine/` + `game/` + `tools/` + `tests/` + `docs/`) is documented in `docs/architecture/TARGET_STRUCTURE.md`; the migration is planned as small atomic commits, each with a green smoke test. Agent workflow and the decision log live in `docs/agents/`.
 - The custom C++23 / Vulkan 1.3 project is in `Game`. Design documents and concept art are separate source references; do not modify them as a side effect of engine work.
 - `Game/git-assets` contains independent reference projects, not the FITS engine. `ninja` is a downloaded source checkout; Visual Studio already supplies a usable Ninja executable.
 - From the workspace root, run `& .\Game\build.ps1 -Configuration Debug -SmokeTest`. The script discovers Visual Studio with vswhere, activates the x64 compiler environment, bootstraps the pinned local vcpkg checkout when missing, configures CMake, builds, runs CTest, then performs the Vulkan smoke test.
