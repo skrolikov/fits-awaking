@@ -17,22 +17,6 @@ void enterConfig(fits::VisorMenu& menu) {
     menu.key(fits::VisorKey::Confirm);
 }
 
-void enterGraphics(fits::VisorMenu& menu) {
-    menu.open();
-    menu.key(fits::VisorKey::Down);
-    menu.key(fits::VisorKey::Down);
-    menu.key(fits::VisorKey::Confirm);
-    menu.tick(1);
-    REQUIRE(menu.page() == fits::VisorPage::Graphics);
-}
-
-void requireGraphics(fits::VisorMenu& menu, const fits::GraphicsSettings& expected) {
-    const auto commands = menu.drain();
-    REQUIRE(commands.size() == 1);
-    REQUIRE(commands.front().kind == fits::VisorCommandKind::SetGraphics);
-    REQUIRE(commands.front().graphics == expected);
-}
-
 }
 
 TEST_CASE("Visor stays out of the way until it is armed") {
@@ -159,7 +143,12 @@ TEST_CASE("Visor look scale stays local and session data is quoted, not invented
 
 TEST_CASE("Visor graphics preset drives every category and a single change becomes custom") {
     fits::VisorMenu menu;
-    enterGraphics(menu);
+    menu.open();
+    menu.key(fits::VisorKey::Down);
+    menu.key(fits::VisorKey::Down);
+    menu.key(fits::VisorKey::Confirm);
+    menu.tick(1);
+    REQUIRE(menu.page() == fits::VisorPage::Graphics);
     REQUIRE(hasText(menu.build(1280, 800), "Текстуры"));
     REQUIRE(hasText(menu.build(1280, 800), "Растительность"));
     REQUIRE(hasText(menu.build(1280, 800), "Облака"));
@@ -184,63 +173,6 @@ TEST_CASE("Visor graphics preset drives every category and a single change becom
     menu.key(fits::VisorKey::Back);
     REQUIRE(menu.page() == fits::VisorPage::Root);
     REQUIRE(menu.drain().empty());
-}
-
-TEST_CASE("Visor steps through five graphics presets and stops at both ends") {
-    using fits::GraphicsTier;
-    fits::VisorMenu menu;
-    enterGraphics(menu);
-    REQUIRE(hasText(menu.build(1280, 800), "Высоко"));
-    fits::GraphicsSettings expected;
-    menu.key(fits::VisorKey::Right);
-    expected.setAll(GraphicsTier::Ultra);
-    requireGraphics(menu, expected);
-    REQUIRE(hasText(menu.build(1280, 800), "Ультра"));
-
-    const auto row = menu.itemRect(0, 1280, 800);
-    REQUIRE(row.valid);
-    menu.click(row.x + row.w * 0.75f, row.y + row.h * 0.5f, 1280, 800);
-    expected.setAll(GraphicsTier::Cinematic);
-    requireGraphics(menu, expected);
-    REQUIRE(hasText(menu.build(1280, 800), "Кино"));
-    menu.key(fits::VisorKey::Right);
-    REQUIRE(menu.drain().empty());
-
-    for (const auto tier : {GraphicsTier::Ultra, GraphicsTier::High, GraphicsTier::Medium, GraphicsTier::Low}) {
-        menu.wheel(-1);
-        expected.setAll(tier);
-        requireGraphics(menu, expected);
-    }
-    menu.key(fits::VisorKey::Left);
-    REQUIRE(menu.drain().empty());
-}
-
-TEST_CASE("Visor edits each Cinematic category independently and restores the preset") {
-    using fits::GraphicsSettings;
-    using fits::GraphicsTier;
-    fits::VisorWorldState world;
-    world.graphics.setAll(GraphicsTier::Cinematic);
-    fits::VisorMenu menu;
-    menu.observe(world);
-    enterGraphics(menu);
-    REQUIRE(hasText(menu.build(1280, 800), "Кино"));
-    REQUIRE(menu.drain().empty());
-    for (const auto field : {&GraphicsSettings::textures, &GraphicsSettings::shadows, &GraphicsSettings::vegetation,
-            &GraphicsSettings::clouds, &GraphicsSettings::fog, &GraphicsSettings::terrain, &GraphicsSettings::water}) {
-        menu.key(fits::VisorKey::Down);
-        menu.key(fits::VisorKey::Right);
-        REQUIRE(menu.drain().empty());
-        menu.key(fits::VisorKey::Left);
-        auto expected = world.graphics;
-        expected.*field = GraphicsTier::Ultra;
-        requireGraphics(menu, expected);
-        const auto mixed = menu.build(1280, 800);
-        REQUIRE(hasText(mixed, "Своё"));
-        REQUIRE(hasText(mixed, "Ультра"));
-        menu.key(fits::VisorKey::Right);
-        requireGraphics(menu, world.graphics);
-        REQUIRE_FALSE(hasText(menu.build(1280, 800), "Своё"));
-    }
 }
 
 TEST_CASE("Visor keyboard wraps the root list") {

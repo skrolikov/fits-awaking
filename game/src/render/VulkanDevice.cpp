@@ -401,7 +401,6 @@ bool VulkanRenderer::createSwapchain() {
     waterOcclusionKnown_ = false;
     waterOcclusionPending_ = false;
     createPipeline(false);
-    createPipeline(false, false, false, false, false, true);
     createPipeline(false, false, false, false, true);
     if (wireframeSupported_) createPipeline(false, false, false, true);
     createPipeline(false, false, true);
@@ -430,8 +429,6 @@ void VulkanRenderer::destroySwapchain() {
     shadowRockPipeline_ = VK_NULL_HANDLE;
     if (visorOverlay_) visorOverlay_->unbind();
     destroyFrameTargets();
-    if (detailedPipeline_) vkDestroyPipeline(device_, detailedPipeline_, nullptr);
-    detailedPipeline_ = VK_NULL_HANDLE;
     if (pipeline_) vkDestroyPipeline(device_, pipeline_, nullptr);
     pipeline_ = VK_NULL_HANDLE;
     if (waterPipeline_) vkDestroyPipeline(device_, waterPipeline_, nullptr);

@@ -242,7 +242,6 @@ namespace fits
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
         VkPipelineLayout foliagePipelineLayout_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
-        VkPipeline detailedPipeline_ = VK_NULL_HANDLE;
         VkPipeline orbitPipeline_ = VK_NULL_HANDLE;
         VkPipeline waterPipeline_ = VK_NULL_HANDLE;
         Buffer waterVertices_;
@@ -471,7 +470,7 @@ namespace fits
         void createDevice();
         void createCommands();
         bool createSwapchain();
-        void createPipeline(bool foliage = false, bool softCompanion = false, bool rocks = false, bool wire = false, bool orbit = false, bool detailed = false);
+        void createPipeline(bool foliage = false, bool softCompanion = false, bool rocks = false, bool wire = false, bool orbit = false);
         void uploadRocks(std::shared_ptr<const RockField> snapshot);
         void drawRocks(const Camera &camera, const PlanetConfig &config, const glm::mat4 *projection = nullptr, bool shadow = false);
         void createWaterPipeline();

@@ -359,10 +359,9 @@ namespace fits
         push.sunDirection = glm::vec4(glm::vec3(celestial.sunDirection), float(renderStage_));
         drawRocks(camera, config);
         const bool orbitalTerrain = !camera.onMoon && camAlt > 45000.0 && renderStage_ <= 4 && orbitPipeline_;
-        const bool detailedTerrain = !camera.onMoon && graphics_.textures != GraphicsTier::Low;
         vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          renderStage_ == 8 && wirePipeline_ ? wirePipeline_ : orbitalTerrain ? orbitPipeline_ :
-                          detailedTerrain ? detailedPipeline_ : pipeline_);
+                          renderStage_ == 8 && wirePipeline_ ? wirePipeline_ : orbitalTerrain ? orbitPipeline_
+                                                                                              : pipeline_);
         if (mask_.terrain)
         {
             const ViewFrustum terrainFrustum(frameVP_);

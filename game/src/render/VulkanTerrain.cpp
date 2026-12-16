@@ -93,14 +93,14 @@ void VulkanRenderer::uploadTerrain(std::size_t budget) {
     terrainStats_.residentChunks = terrainChunks_.size();
 }
 
-void VulkanRenderer::createPipeline(bool foliage, bool softCompanion, bool rocks, bool wire, bool orbit, bool detailed) {
+void VulkanRenderer::createPipeline(bool foliage, bool softCompanion, bool rocks, bool wire, bool orbit) {
     const char* base = SDL_GetBasePath();
     if (!base) throw std::runtime_error(SDL_GetError());
     const auto shaderPath = std::filesystem::path(base) / "shaders";
     const ShaderModule vertex(device_, shaderPath / (foliage ? "foliage.vert.spv" : rocks ? "rock.vert.spv" : "planet.vert.spv"));
     const char* fragmentName = foliage ? "foliage.frag.spv" : softCompanion ? "companion.frag.spv"
         : rocks ? "rock.frag.spv"
-        : orbit ? "planet-orbit.frag.spv" : detailed ? "planet-detailed.frag.spv" : "planet.frag.spv";
+        : orbit ? "planet-orbit.frag.spv" : "planet.frag.spv";
     const ShaderModule fragment(device_, shaderPath / fragmentName);
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     for (auto& stage : stages) { stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stage.pName = "main"; }
@@ -211,9 +211,9 @@ void VulkanRenderer::createPipeline(bool foliage, bool softCompanion, bool rocks
     pipeline.pDynamicState = &dynamic;
     pipeline.layout = foliage ? foliagePipelineLayout_ : pipelineLayout_;
     VkPipeline* target = wire ? &wirePipeline_ : foliage ? &foliagePipeline_ : rocks ? &rockPipeline_
-        : softCompanion ? &companionPipeline_ : orbit ? &orbitPipeline_ : detailed ? &detailedPipeline_ : &pipeline_;
+        : softCompanion ? &companionPipeline_ : orbit ? &orbitPipeline_ : &pipeline_;
     const char* label = foliage ? "foliage" : softCompanion ? "companion" : rocks ? "rock"
-        : wire ? "wireframe" : orbit ? "orbit" : detailed ? "terrain PBR" : "terrain";
+        : wire ? "wireframe" : orbit ? "orbit" : "terrain";
     const auto pipelineStart = std::chrono::steady_clock::now();
     spdlog::info("Creating {} graphics pipeline", label);
     const std::string errorLabel = std::string("Create ") + label + " pipeline";

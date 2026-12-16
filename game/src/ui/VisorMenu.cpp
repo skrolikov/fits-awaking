@@ -37,8 +37,6 @@ const char* tierName(GraphicsTier tier) {
     switch (tier) {
     case GraphicsTier::Low: return "Низко";
     case GraphicsTier::Medium: return "Средне";
-    case GraphicsTier::Ultra: return "Ультра";
-    case GraphicsTier::Cinematic: return "Кино";
     default: return "Высоко";
     }
 }
@@ -49,7 +47,7 @@ const char* qualityName(const GraphicsSettings& graphics) {
 
 GraphicsTier stepTier(GraphicsTier tier, int direction) {
     int next = int(tier) + (direction > 0 ? 1 : -1);
-    next = std::clamp(next, int(GraphicsTier::Low), int(GraphicsTier::Cinematic));
+    next = std::clamp(next, int(GraphicsTier::Low), int(GraphicsTier::High));
     return GraphicsTier(next);
 }
 

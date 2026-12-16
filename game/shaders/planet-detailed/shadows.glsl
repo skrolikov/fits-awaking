@@ -1,21 +1,14 @@
-float cascadeVisibility(int cascade, vec3 relPos, float biasTexels) {
-    mat4 vp = sceneUBO.cascadeVP[cascade];
-    vec4 clip = vp * vec4(relPos, 1.0);
-    if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= 1.0 || any(greaterThanEqual(abs(clip.xy), vec2(1.0))))
-        return 1.0;
-
-    vec2 uv = clip.xy * 0.5 + 0.5;
-    vec2 size = vec2(textureSize(shadowMap, 0).xy);
-    vec3 xRow = vec3(vp[0].x, vp[1].x, vp[2].x);
-    vec3 zRow = vec3(vp[0].z, vp[1].z, vp[2].z);
-    float depthPerTexel = (2.0 / size.x) * sqrt(dot(zRow, zRow) / dot(xRow, xRow));
-    float receiver = clip.z - biasTexels * depthPerTexel;
-    if (sceneUBO.localCount.y < 0.5)
-        return step(receiver, texelFetch(shadowMap, ivec3(ivec2(uv * size), cascade), 0).r);
-
-    vec4 visibility = step(vec4(receiver), textureGather(shadowMap, vec3(uv, float(cascade))));
-    vec2 f = fract(uv * size - 0.5);
-    return mix(mix(visibility.w, visibility.z, f.x), mix(visibility.x, visibility.y, f.x), f.y);
+float shadowPcf(int cascade, vec2 uv, float z, float bias) {
+    if (sceneUBO.localCount.y < 0.5) {
+        return (z - bias <= texture(shadowMap, vec3(uv, float(cascade))).r) ? 1.0 : 0.0;
+    }
+    vec2 texel = vec2(max(sceneUBO.localCount.z, 1.0 / 4096.0));
+    float s = 0.0;
+    s += (z - bias <= texture(shadowMap, vec3(uv + vec2(-texel.x, -texel.y), cascade)).r) ? 1.0 : 0.0;
+    s += (z - bias <= texture(shadowMap, vec3(uv + vec2( texel.x, -texel.y), cascade)).r) ? 1.0 : 0.0;
+    s += (z - bias <= texture(shadowMap, vec3(uv + vec2(-texel.x,  texel.y), cascade)).r) ? 1.0 : 0.0;
+    s += (z - bias <= texture(shadowMap, vec3(uv + vec2( texel.x,  texel.y), cascade)).r) ? 1.0 : 0.0;
+    return s * 0.25;
 }
 
 float sampleSunShadow(vec3 relPos, float ndotl) {
@@ -23,16 +16,24 @@ float sampleSunShadow(vec3 relPos, float ndotl) {
     vec3 radii = sceneUBO.cascadeRadius.xyz;
     if (dist >= radii.z) return 1.0;
     int id = dist < radii.x ? 0 : (dist < radii.y ? 1 : 2);
-    float radius = radii[id];
-    float biasTexels = mix(0.10, 0.60, 1.0 - clamp(ndotl, 0.0, 1.0));
-    float shadow = cascadeVisibility(id, relPos, biasTexels);
-    if (radius >= radii.z)
-        return mix(shadow, 1.0, smoothstep(0.82 * radius, radius, dist));
-
-    float blend = smoothstep(0.78 * radius, radius, dist);
-    if (blend > 0.0)
-        shadow = mix(shadow, cascadeVisibility(id + 1, relPos, biasTexels), blend);
-    return shadow;
+    float radius = id == 0 ? radii.x : (id == 1 ? radii.y : radii.z);
+    vec4 sc = sceneUBO.cascadeVP[id] * vec4(relPos, 1.0);
+    vec3 proj = sc.xyz / sc.w;
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    if (uv.x <= 0.01 || uv.x >= 0.99 || uv.y <= 0.01 || uv.y >= 0.99 || proj.z <= 0.0 || proj.z >= 1.0)
+        return 1.0;
+    float bias = (id == 0 ? 0.00012 : id == 1 ? 0.00055 : 0.0015) * max(1.0 - ndotl, 0.30);
+    float shadow = shadowPcf(id, uv, proj.z, bias);
+    float edge = smoothstep(radius * 0.76, radius, dist);
+    if (edge > 0.001 && id < 2) {
+        vec4 sc2 = sceneUBO.cascadeVP[id + 1] * vec4(relPos, 1.0);
+        vec3 proj2 = sc2.xyz / sc2.w;
+        vec2 uv2 = proj2.xy * 0.5 + 0.5;
+        if (uv2.x > 0.01 && uv2.x < 0.99 && uv2.y > 0.01 && uv2.y < 0.99 && proj2.z > 0.0 && proj2.z < 1.0)
+            shadow = mix(shadow, shadowPcf(id + 1, uv2, proj2.z, bias * 1.35), edge);
+    }
+    float fade = 1.0 - smoothstep(radii.z * 0.84, radii.z, dist);
+    return mix(1.0, shadow, fade);
 }
 
 int localFace(vec3 fromLight) {

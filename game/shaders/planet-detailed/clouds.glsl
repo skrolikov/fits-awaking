@@ -1,4 +1,3 @@
-#ifndef FITS_SKY
 vec3 acesFilm(vec3 x) { return x; }
 
 float shadePrimary = 8.0;
@@ -12,46 +11,37 @@ float biomeOf(float id) {
     if (abs(shadeSecondary - id) < 0.5) presence += 1.0 - shadeShare;
     return clamp(presence, 0.0, 1.0);
 }
-#endif
 
-vec2 cloudUv(vec3 dir) {
-    float lon = dot(dir.xz, dir.xz) > 1e-10 ? atan(dir.z, dir.x) : 0.0;
-    float lat = asin(clamp(dir.y, -1.0, 1.0));
-    return vec2(lon * 0.15915494309189535 + 0.5, lat * 0.3183098861837907 + 0.5);
-}
 
-float cloudCell(vec2 p) {
-    p.x = mod(p.x, 1024.0);
-    p = fract(p * vec2(0.1031, 0.1030));
-    p += dot(p, p.yx + 33.33);
-    return fract((p.x + p.y) * p.x);
-}
-
-float cloudCoverage(vec3 up, vec3 ray) {
-    const float shell = 0.00375;
-    float elevation = max(dot(up, ray), 0.0);
-    float reach = shell * (2.0 + shell);
-    float t = reach / (sqrt(elevation * elevation + reach) + elevation);
-    vec3 dir = normalize(up + t * ray);
-    vec2 uv = cloudUv(dir);
-    float weather = textureLod(cloudCover, uv, 0.0).r;
-    vec2 p = uv * vec2(1024.0, 512.0);
-    vec2 cell = floor(p);
-    vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
-    float patchiness = mix(mix(cloudCell(cell), cloudCell(cell + vec2(1, 0)), f.x),
-                           mix(cloudCell(cell + vec2(0, 1)), cloudCell(cell + vec2(1, 1)), f.x), f.y);
-    patchiness = mix(patchiness, 0.5, smoothstep(0.94, 1.0, abs(dir.y)));
-    return smoothstep(0.26, 0.74, mix(patchiness, weather, 0.36));
-}
-
-float moonIllumination(vec3 up, vec3 moonDir, vec3 sunDir) {
-    float phase = clamp(0.5 - 0.5 * dot(moonDir, sunDir), 0.0, 1.0);
-    return phase * smoothstep(0.0, 0.35, dot(up, moonDir));
-}
-
-#ifndef FITS_SKY
 float sampleSynoptic(vec3 dir) {
-    return textureLod(cloudCover, cloudUv(dir), 0.0).r;
+    float lon = atan(dir.z, dir.x);
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    vec2 uv = vec2(lon * 0.15915494309189535 + 0.5, lat * 0.3183098861837907 + 0.5);
+    return texture(cloudCover, uv).r;
 }
-#endif
+
+float planetaryCloudDeck(vec3 dir, out float ridgeDetail) {
+    vec3 w1 = vec3(
+        fbm(dir * 3.8 + vec3(1.7, -2.3, 0.9)) - 0.5,
+        fbm(dir * 3.8 + vec3(-3.4, 1.2, 4.1)) - 0.5,
+        fbm(dir * 3.8 + vec3(2.8, 4.5, -1.9)) - 0.5);
+    vec3 p1 = normalize(dir + w1 * 0.28);
+    vec3 w2 = vec3(
+        fbm(p1 * 8.2 + vec3(-2.1, 3.7, 1.4)) - 0.5,
+        fbm(p1 * 8.2 + vec3(4.3, -1.8, -2.9)) - 0.5,
+        fbm(p1 * 8.2 + vec3(-1.5, -3.2, 3.6)) - 0.5);
+    vec3 swirled = normalize(p1 + w2 * 0.16);
+
+    float synoptic = sampleSynoptic(swirled);
+    float fronts = fbm(swirled * 6.5 + w2 * 1.8);
+    float bands = fbm(swirled * 15.0 - w1 * 2.2);
+    float cells = fbm(swirled * 36.0 + w2 * 2.5);
+    float cumulus = 1.0 - abs(noise(dir * 92.0) * 2.0 - 1.0);
+
+    ridgeDetail = clamp(bands * 0.40 + cells * 0.38 + cumulus * 0.22, 0.0, 1.0);
+    float weatherStream = smoothstep(0.42, 0.68, fronts * 0.62 + bands * 0.38);
+    float combined = mix(weatherStream, synoptic, 0.32) * 0.72 + cells * 0.28;
+    float wispy = smoothstep(0.28, 0.76, cells * 0.64 + cumulus * 0.36);
+    return clamp(smoothstep(0.35, 0.64, combined) * wispy, 0.0, 1.0);
+}
 

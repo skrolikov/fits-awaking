@@ -1,11 +1,6 @@
 #version 450
-#extension GL_GOOGLE_include_directive : require
 
 layout(set = 0, binding = 0) uniform sampler2D cloudCover;
-#define FITS_SKY
-#include "planet-detailed/clouds.glsl"
-#undef FITS_SKY
-
 layout(set = 0, binding = 2) uniform SceneUBO {
     mat4 cascadeVP[3];
     vec4 sunDirectionExposure;
@@ -78,9 +73,27 @@ vec2 intersectSphere(vec3 origin, vec3 ray, float radius) {
     return vec2(-b - s, -b + s);
 }
 
+float sampleSynoptic(vec3 dir) {
+    float lon = atan(dir.z, dir.x);
+    float lat = asin(clamp(dir.y, -1.0, 1.0));
+    vec2 uv = vec2(lon * 0.15915494309189535 + 0.5, lat * 0.3183098861837907 + 0.5);
+    return texture(cloudCover, uv).r;
+}
+
 float hgPhase(float cosTheta, float g) {
     float g2 = g * g;
     return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.001), 1.5));
+}
+
+vec3 filmicToneMap(vec3 color) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    vec3 mapped = clamp((color * (a * color + b)) / (color * (c * color + d) + e), 0.0, 1.0);
+    float luma = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+    return clamp(mix(vec3(luma), mapped, 1.18), 0.0, 1.0);
 }
 
 float pinpointStars(vec3 ray) {
@@ -111,7 +124,7 @@ CloudDeckSample evaluateSkyClouds(vec2 domeUV, float synoptic, vec2 seed) {
     float billows = softCumulus2(p1 * 1.95 + vec2(4.2, 1.9));
     float detail = sceneUBO.cascadeRadius.w > 0.4 ? softCumulus2(p1 * 4.6 + vec2(-6.1, 3.7)) : billows;
 
-    float region = mix(0.45, 0.66, synoptic);
+    float region = clamp(0.56 + (synoptic - 0.35) * 0.20, 0.48, 0.66);
     float macroMask = smoothstep(1.0 - region, 0.78, front * 0.52 + billows * 0.48);
     float body = macroMask * (0.48 + 0.52 * (billows * 0.62 + detail * 0.38));
     float density = clamp((body - (1.0 - detail) * 0.10) * 1.45, 0.0, 1.0);
@@ -124,78 +137,33 @@ CloudDeckSample evaluateSkyClouds(vec2 domeUV, float synoptic, vec2 seed) {
     return res;
 }
 
-vec4 renderClouds(vec3 up, vec3 ray, vec3 sunDir, vec3 east, float spaceFactor,
-                  vec3 skyBase, vec3 sunColor, float dayFactor, float goldenHour, float moonLight) {
-    float above = dot(ray, up);
-    if (above <= 0.008 || spaceFactor >= 1.0) return vec4(0.0);
-    vec3 north = cross(east, up);
-    vec2 seed = up.xz * 11.7 + vec2(up.y * 5.3, -up.y * 3.1);
-    float cloudTier = sceneUBO.cascadeRadius.w;
-    float cover = cloudCoverage(up, ray);
-    float domeProject = 1.0 / (pow(above, 0.58) + 0.20);
-    vec2 domeUV = vec2(dot(ray, east), dot(ray, north)) * domeProject;
-    float sunAngle = dot(ray, sunDir);
-    float sunStrength = smoothstep(-0.08, 0.15, dot(up, sunDir));
-    vec3 nightCloud = vec3(0.010, 0.016, 0.030) + vec3(0.035, 0.050, 0.085) * moonLight;
-    vec3 deckColor = vec3(0.0);
-    float deckAlpha = 0.0;
-    if (cloudTier > 0.25) {
-        vec2 uv = domeUV * 0.40 + vec2(1.7, -0.9);
-        float warp = noise2(uv * 1.6);
-        float streaks = noise2(vec2(uv.x * 3.4 + warp * 1.4, uv.y * 1.2 - warp * 0.7));
-        float cirrus = smoothstep(0.54, 0.84, warp * 0.55 + streaks * 0.45) * smoothstep(0.01, 0.18, above);
-        vec3 tint = mix(vec3(0.75, 0.84, 0.96), vec3(1.0, 0.52, 0.24), goldenHour * (0.35 + 0.65 * max(sunAngle, 0.0)));
-        deckAlpha = cirrus * 0.26 * (1.0 - spaceFactor);
-        deckColor = mix(nightCloud, tint, dayFactor) * deckAlpha;
-    }
-
-    CloudDeckSample cloud = evaluateSkyClouds(domeUV, cover, seed);
-    if (cloud.alpha > 0.002) {
-        CloudDeckSample sunSample = cloud;
-        if (cloudTier > 0.75 && sunStrength > 0.0) {
-            vec2 sunXZ = vec2(dot(sunDir, east), dot(sunDir, north));
-            sunSample = evaluateSkyClouds(domeUV + sunXZ * 0.22, cover, seed);
-        }
-        float shadowDepth = max(sunSample.thickness - cloud.thickness * 0.55, 0.0) * 2.4 + sunSample.alpha * 0.55;
-        float normalSun = clamp(0.5 + (cloud.thickness - sunSample.thickness) * 1.4, 0.0, 1.0);
-        float direct = exp(-shadowDepth * 2.35) * (0.18 + 0.82 * normalSun) * (0.35 + 0.65 * cloud.ridge);
-        float forward = hgPhase(sunAngle, 0.74);
-        float lining = (cloud.edge + 0.2 * (1.0 - cloud.thickness)) * forward / (0.50 + forward);
-        vec3 shadowBase = mix(vec3(0.14, 0.20, 0.30), vec3(0.090, 0.075, 0.11), goldenHour);
-        vec3 topAmbient = mix(vec3(0.50, 0.60, 0.72), vec3(0.30, 0.19, 0.16), goldenHour);
-        float shape = smoothstep(0.16, 0.95, cloud.thickness * 0.62 + cloud.ridge * 0.38);
-        vec3 ambient = mix(shadowBase, topAmbient, shape);
-        vec3 cloudColor = mix(nightCloud * (0.65 + 0.35 * shape), ambient, dayFactor);
-        cloudColor += sunColor * sunStrength * (direct * 0.76 + lining * 0.48);
-        cloudColor = mix(skyBase, cloudColor, exp(-domeProject * 0.13));
-        float alpha = cloud.alpha * smoothstep(0.008, 0.095, above) * (1.0 - spaceFactor);
-        deckColor = mix(deckColor, cloudColor, alpha);
-        deckAlpha += alpha * (1.0 - deckAlpha);
-    }
-    return vec4(deckColor / max(deckAlpha, 1e-6), deckAlpha);
-}
-
 void main() {
     vec4 nearPoint = sky.invViewProjection * vec4(ndc, 1.0, 1.0);
     vec3 ray = normalize(nearPoint.xyz / nearPoint.w);
     vec3 up = normalize(sky.planetCenter.xyz);
-    float camAlt = sceneUBO.earthCenterRadius.w;
+    float camAlt = sky.planetCenter.w;
     float planetRadius = sky.light.w;
     vec3 sunDir = normalize(sky.light.xyz);
     vec3 moonDir = normalize(sky.moon.xyz);
     vec3 east = normalize(cross(abs(up.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), up));
-    bool cloudDeck = sky.planetCenter.w < -abs(camAlt) - 0.5;
-    float spaceFactor = smoothstep(16000.0, 62000.0, camAlt);
+    vec3 north = cross(east, up);
+    vec2 seed = up.xz * 11.7 + vec2(up.y * 5.3, -up.y * 3.1);
+
+    camAlt = abs(camAlt);
+    bool cloudDeck = sky.planetCenter.w < 0.0;
+    float altitude = max(camAlt, 0.0);
+    float spaceFactor = smoothstep(16000.0, 62000.0, altitude);
     float above = dot(ray, up);
     float sunAngle = dot(ray, sunDir);
     float moonAngle = dot(ray, moonDir);
     float sunElev = dot(up, sunDir);
-    float dayFactor = smoothstep(-0.16, 0.24, sunElev);
-    float goldenHour = smoothstep(-0.08, 0.14, sunElev) * (1.0 - smoothstep(0.16, 0.42, sunElev));
+    float dayFactor = smoothstep(-0.14, 0.32, sunElev);
+    float goldenHour = smoothstep(-0.08, 0.14, sunElev) * (1.0 - smoothstep(0.14, 0.42, sunElev));
     float nightFactor = 1.0 - smoothstep(-0.18, 0.04, sunElev);
-    float moonLight = nightFactor * moonIllumination(up, moonDir, sunDir);
 
-    vec3 sunColor = mix(vec3(1.08, 1.02, 0.94), vec3(1.50, 0.82, 0.40), goldenHour);
+    vec3 sunColorDay = vec3(1.15, 1.08, 0.96);
+    vec3 sunColorSunset = vec3(1.55, 0.48, 0.09);
+    vec3 sunColor = mix(sunColorDay, sunColorSunset, goldenHour);
 
     vec3 zenithDay = mix(vec3(0.032, 0.11, 0.32), vec3(0.018, 0.048, 0.14), goldenHour);
     vec3 midDay = mix(vec3(0.10, 0.24, 0.48), vec3(0.10, 0.14, 0.23), goldenHour);
@@ -209,27 +177,23 @@ void main() {
 
     vec3 nightSky = mix(vec3(0.008, 0.015, 0.032), vec3(0.002, 0.005, 0.012), smoothstep(0.0, 0.8, elevCurve));
     vec3 surfaceSky = mix(nightSky, skyGrad, smoothstep(-0.16, 0.10, sunElev));
-    if (cloudDeck) {
-        outColor = renderClouds(up, ray, sunDir, east, spaceFactor, surfaceSky, sunColor, dayFactor, goldenHour, moonLight);
-        return;
-    }
 
     float horizonHaze = pow(1.0 - elevCurve, 4.5);
     float mie = hgPhase(sunAngle, 0.84) * (0.12 + 0.88 * horizonHaze) * smoothstep(-0.10, 0.25, sunElev);
-    surfaceSky += sunColor * (0.18 * mie / (1.0 + 0.35 * mie));
+    surfaceSky += sunColor * mie * 0.24;
 
     float sunLimb = 0.99998918;
     float sunDisk = smoothstep(sunLimb - 0.00002, sunLimb, sunAngle) * smoothstep(-0.02, 0.08, above);
     float sunCorona = pow(max(sunAngle, 0.0), 64.0) * smoothstep(-0.05, 0.08, above);
-    surfaceSky += sunColor * (sunDisk * 2.1 + sunCorona * 0.28);
+    surfaceSky += vec3(6.5, 5.4, 4.2) * sunDisk + sunColor * sunCorona * 0.85;
 
     float moonGlow = pow(max(moonAngle, 0.0), 64.0) * smoothstep(-0.02, 0.08, above);
-    surfaceSky += vec3(0.055, 0.085, 0.14) * moonGlow * moonLight;
+    surfaceSky += vec3(0.20, 0.28, 0.42) * moonGlow * (0.20 + 0.80 * nightFactor);
 
     float moonAngRadius = 174000.0 / max(sky.moon.w, 200000.0);
     float moonCosEdge = cos(moonAngRadius);
     if (moonAngle > moonCosEdge && above > 0.0) {
-        vec3 mRight = normalize(cross(abs(dot(up, moonDir)) > 0.999 ? east : up, moonDir));
+        vec3 mRight = normalize(cross(up, moonDir));
         vec3 mUp = cross(moonDir, mRight);
         vec2 mDisk = vec2(dot(ray, mRight), dot(ray, mUp)) / max(sin(moonAngRadius), 1e-4);
         float r2 = dot(mDisk, mDisk);
@@ -238,7 +202,7 @@ void main() {
             float mLit = max(dot(mNorm, sunDir), 0.0);
             float maria = fbm2(mDisk * 3.2 + vec2(1.4, -0.8));
             vec3 mCol = mix(vec3(0.22, 0.23, 0.26), vec3(0.42, 0.41, 0.39), smoothstep(0.35, 0.68, maria));
-            float edgeSoft = 1.0 - smoothstep(0.88, 1.0, r2);
+            float edgeSoft = smoothstep(1.0, 0.88, r2);
             surfaceSky += mCol * (mLit * 0.90 + 0.006 * nightFactor) * edgeSoft;
         }
     }
@@ -258,7 +222,7 @@ void main() {
         }
     }
 
-    if (spaceFactor > 0.0 && atmoHit.y > 0.0) {
+    if (atmoHit.y > 0.0) {
         float t0 = max(atmoHit.x, 0.0);
         float t1 = groundHit.x > 0.0 ? min(atmoHit.y, groundHit.x) : atmoHit.y;
         if (t1 > t0) {
@@ -274,7 +238,7 @@ void main() {
         }
     }
     vec3 skyColor = mix(surfaceSky, spaceColor, spaceFactor);
-    if (sky.companion.w > 0.001 && dot(sky.companion.xyz, sky.companion.xyz) > 1e-4) {
+    if (!cloudDeck && sky.companion.w > 0.001 && dot(sky.companion.xyz, sky.companion.xyz) > 1e-4) {
         vec3 companionDir = normalize(sky.companion.xyz);
         float companionAng = acos(clamp(dot(ray, companionDir), -1.0, 1.0));
         float radius = sky.companion.w;
@@ -290,5 +254,74 @@ void main() {
         vec3 air = mix(mix(chappuis, rayleigh, 0.75), vec3(1.0, 0.42, 0.15), sunsetBand);
         skyColor += air * shell * twilight * 0.9;
     }
-    outColor = vec4(skyColor, 1.0);
+    float synoptic = sampleSynoptic(up);
+    float cloudTier = sceneUBO.cascadeRadius.w;
+    vec3 deckColor = vec3(0.0);
+    float deckAlpha = 0.0;
+
+    if (above > 0.008 && spaceFactor < 0.98) {
+        float domeProject = 1.0 / (pow(max(above, 0.0), 0.58) + 0.20);
+        vec2 rayXZ = vec2(dot(ray, east), dot(ray, north));
+        vec2 sunXZ = vec2(dot(sunDir, east), dot(sunDir, north));
+        vec2 domeUV = rayXZ * domeProject;
+
+        if (cloudTier > 0.25) {
+        vec2 cirrusUV = domeUV * 0.40 + vec2(1.7, -0.9);
+        float cWarp = noise2(cirrusUV * 1.6);
+        float cirrusStreaks = noise2(vec2(cirrusUV.x * 3.4 + cWarp * 1.4, cirrusUV.y * 1.2 - cWarp * 0.7));
+        float cirrusAlpha = smoothstep(0.54, 0.84, cWarp * 0.55 + cirrusStreaks * 0.45) * smoothstep(0.01, 0.18, above) * exp(-domeProject * 0.22);
+        vec3 cirrusTint = mix(vec3(0.75, 0.84, 0.96), vec3(1.15, 0.45, 0.14), goldenHour * (0.35 + 0.65 * max(sunAngle, 0.0)));
+        float cirrusCover = cirrusAlpha * 0.32 * (1.0 - spaceFactor);
+        vec3 cirrusColor = cirrusTint * (0.18 + 0.82 * dayFactor);
+        deckColor = mix(deckColor, cirrusColor, cirrusCover);
+        deckAlpha = deckAlpha + cirrusCover * (1.0 - deckAlpha);
+        }
+
+        CloudDeckSample cloud = evaluateSkyClouds(domeUV, synoptic, seed);
+        CloudDeckSample sunSample = cloudTier > 0.75 ? evaluateSkyClouds(domeUV + sunXZ * 0.22, synoptic, seed) : cloud;
+
+        if (cloud.alpha > 0.002) {
+            float shadowDepth = max(sunSample.thickness - cloud.thickness * 0.55, 0.0) * 2.4 + sunSample.alpha * 0.55;
+            float sunTrans = exp(-shadowDepth * 2.35);
+            float normalSun = clamp(0.5 + (cloud.thickness - sunSample.thickness) * 1.4, 0.0, 1.0);
+
+            float forwardScatter = hgPhase(sunAngle, 0.74);
+            float silverLining = (cloud.edge * 1.65 + (1.0 - cloud.thickness) * 0.38) * clamp(forwardScatter * 2.9, 0.0, 2.0);
+
+            vec3 stormShadowDay = vec3(0.14, 0.20, 0.32);
+            vec3 stormShadowSunset = vec3(0.032, 0.048, 0.095);
+            vec3 shadowBase = mix(stormShadowDay, stormShadowSunset, goldenHour);
+            vec3 topAmbient = mix(vec3(0.52, 0.64, 0.80), vec3(0.16, 0.13, 0.18), goldenHour * 0.88);
+            vec3 cloudAmbient = mix(shadowBase, topAmbient, smoothstep(0.16, 0.95, cloud.thickness * 0.62 + cloud.ridge * 0.38));
+
+            vec3 directSun = sunColor * sunTrans * (0.18 + 0.82 * normalSun) * (0.35 + 0.65 * cloud.ridge) * (1.0 - goldenHour * 0.45);
+            vec3 rimLight = mix(vec3(1.25, 1.18, 1.05), vec3(2.45, 0.82, 0.16), goldenHour) * silverLining;
+            vec3 warmUnderbounce = vec3(0.82, 0.28, 0.06) * goldenHour * (1.0 - cloud.thickness * 0.78) * sunAzimuthGlow * 0.55;
+
+            vec3 moonLight = vec3(0.16, 0.24, 0.38) * nightFactor * (0.45 + 0.55 * cloud.ridge);
+            vec3 cloudColor = (cloudAmbient + directSun + rimLight + warmUnderbounce) * (0.12 + 0.88 * dayFactor) + moonLight;
+
+            float aerial = exp(-domeProject * 0.13);
+            vec3 horizonBlendSky = mix(horizonBase + horizonSunGlow * 0.42, surfaceSky, 0.58);
+            cloudColor = mix(horizonBlendSky, cloudColor, aerial);
+
+            float horizonFade = smoothstep(0.008, 0.095, above);
+            float finalAlpha = cloud.alpha * horizonFade * (1.0 - spaceFactor);
+            deckColor = mix(deckColor, cloudColor, finalAlpha);
+            deckAlpha = deckAlpha + finalAlpha * (1.0 - deckAlpha);
+        }
+
+        if (sunAngle > 0.35 && above > 0.01 && goldenHour > 0.05) {
+            float godRays = (1.0 - sunSample.alpha) * pow(max(sunAngle, 0.0), 5.5) * smoothstep(0.01, 0.28, above);
+            skyColor += vec3(1.15, 0.42, 0.09) * godRays * goldenHour * 0.34 * (1.0 - spaceFactor);
+        }
+    }
+
+    float vignette = 1.0 - dot(ndc, ndc) * 0.08;
+    if (cloudDeck) {
+        vec3 straight = deckAlpha > 0.001 ? deckColor / deckAlpha : deckColor;
+        outColor = vec4(straight, deckAlpha);
+        return;
+    }
+    outColor = vec4(skyColor * vignette, 1.0);
 }

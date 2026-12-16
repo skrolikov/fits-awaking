@@ -262,15 +262,12 @@ void VulkanRenderer::renderPost(std::uint32_t swapIndex, const Camera& camera) {
 
     const glm::dvec3 delta = camera.position - prevCameraPosition_;
     const double orientationDot = std::abs(glm::dot(glm::normalize(camera.orientation), glm::normalize(prevCameraOrientation_)));
-    const bool temporal = mask_.post && mask_.temporal && renderStage_ <= 4;
-    const double nearScale = std::min(frameVP_[3][2], prevViewProjection_[3][2]);
-    const double maxTravel = std::max(12.0, 16.0 * nearScale);
-    const bool reuseHistory = temporal && historyValid_ && glm::length(delta) < maxTravel
-        && orientationDot > glm::cos(glm::radians(15.0))
-        && std::abs(camera.focalLengthMm - prevCameraFocalLengthMm_) < 0.10 * prevCameraFocalLengthMm_;
+    const bool cameraStable = glm::length(delta) < 0.05 && orientationDot > 0.999999
+        && std::abs(camera.focalLengthMm - prevCameraFocalLengthMm_) < 0.01;
+    const bool settle = mask_.post && mask_.temporal && renderStage_ <= 4 && historyValid_ && cameraStable;
     PostParamsData params{};
-    params.settings = glm::vec4(adaptedExposure_, reuseHistory ? 1.0f : 0.0f, float(renderStage_), mask_.post ? 0.0f : 1.0f);
-    params.cameraDelta = reuseHistory ? glm::vec4(glm::vec3(delta), 0.0f) : glm::vec4(0.0f);
+    params.settings = glm::vec4(adaptedExposure_, settle ? 1.0f : 0.0f, float(renderStage_), mask_.post ? 0.0f : 1.0f);
+    params.cameraDelta = settle ? glm::vec4(glm::vec3(delta), 0.0f) : glm::vec4(0.0f);
     std::memcpy(postParams_.mapped, &params, sizeof(params));
     check(vmaFlushAllocation(allocator_, postParams_.allocation, 0, sizeof(params)), "Flush post parameters");
 
@@ -364,19 +361,12 @@ void VulkanRenderer::renderPost(std::uint32_t swapIndex, const Camera& camera) {
     vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, postPipeline_);
     vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, postLayout_, 0, 1, &postSet_, 0, nullptr);
-    const auto withoutJitter = [](const glm::mat4& viewProjection) {
-        auto rows = glm::transpose(viewProjection);
-        const glm::vec4 forward = rows[3];
-        rows[0] -= forward * glm::dot(rows[0], forward);
-        rows[1] -= forward * glm::dot(rows[1], forward);
-        return glm::transpose(rows);
-    };
-    PostPush postPush{glm::inverse(withoutJitter(frameVP_)), withoutJitter(prevViewProjection_)};
+    PostPush postPush{glm::inverse(frameVP_), prevViewProjection_};
     vkCmdPushConstants(commandBuffer_, postLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(postPush), &postPush);
     vkCmdDraw(commandBuffer_, 3, 1, 0, 0);
     vkCmdEndRendering(commandBuffer_);
 
-    historyValid_ = temporal;
+    historyValid_ = mask_.post && cameraStable;
     historyWrite_ = readHistory;
     prevCameraPosition_ = camera.position;
     prevCameraOrientation_ = camera.orientation;

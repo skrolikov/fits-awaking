@@ -233,9 +233,7 @@ void VulkanRenderer::recreateShadowMap() {
 }
 
 void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& config, const CelestialState& celestial) {
-    constexpr double maxAnchorShift = 8.0;
-    const glm::dvec3 anchorDelta = camera.position - shadowAnchor_;
-    const double cameraShift = glm::length(anchorDelta);
+    const double cameraShift = glm::length(camera.position - shadowAnchor_);
     bool characterMoved = false;
     if (character_ && !camera.onMoon) {
         const float characterDist = glm::length(cameraRelative(character_->worldOrigin(), camera.position));
@@ -245,7 +243,7 @@ void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& 
         }
     }
     const bool needsRebuild = mask_.forceSunShadows || !shadowInitialized_
-        || cameraShift > maxAnchorShift
+        || cameraShift > 8.0
         || characterMoved
         || glm::length(glm::vec3(celestial.sunDirection) - lastShadowSunDirection_) > 1e-5f
         || terrainStats_.revision != lastShadowTerrainRev_;
@@ -259,24 +257,21 @@ void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& 
         lastShadowCharacterPos_ = character_->worldOrigin();
         lastShadowHeading_ = character_->headingRadians();
     }
-    const glm::dvec3 sunDir = glm::normalize(glm::dvec3(celestial.sunDirection));
-    const glm::dvec3 sunUp = std::abs(sunDir.y) < 0.95 ? glm::dvec3(0, 1, 0) : glm::dvec3(1, 0, 0);
-    const glm::dmat4 lightView = glm::lookAtRH(glm::dvec3(0.0), -sunDir, sunUp);
-    const glm::dvec2 lightShift = glm::dvec2(glm::dmat3(lightView) * (shadowInitialized_ ? anchorDelta : shadowAnchor_));
-    for (std::size_t cascade = 0; cascade < cachedCascadeVP_.size(); ++cascade) {
-        const double radius = (cascadeRadius_[cascade] + maxAnchorShift) / 0.975;
-        const double texel = 2.0 * radius / double(shadowMapSize_);
-        glm::dvec2 offset = lightShift;
-        if (shadowInitialized_) {
-            offset += glm::dvec2(cachedCascadeVP_[cascade][3]) * glm::dvec2(radius, -radius);
-        }
-        offset -= glm::round(offset / texel) * texel;
-        const double halfReach = radius * 1.65;
-        glm::dmat4 proj = glm::orthoRH_ZO(-radius, radius, -radius, radius, -halfReach, halfReach + 80.0);
-        proj[1][1] *= -1.0;
-        proj[3][0] = offset.x / radius;
-        proj[3][1] = -offset.y / radius;
-        cachedCascadeVP_[cascade] = glm::mat4(proj * lightView);
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(celestial.sunDirection));
+    const glm::vec3 sunUp = std::abs(sunDir.y) < 0.95f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+    const glm::mat4 lightView = glm::lookAtRH(sunDir * 900.0f, glm::vec3(0.0f), sunUp);
+    for (int cascade = 0; cascade < 3; ++cascade) {
+        const float radius = cascadeRadius_[std::size_t(cascade)];
+        const float texel = (2.0f * radius) / float(shadowMapSize_);
+        const glm::vec3 origin = glm::vec3(lightView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        const glm::vec3 snapped = glm::floor(origin / texel) * texel;
+        const float lightDistance = 900.0f;
+        const float halfReach = radius * 1.65f;
+        const float nearPlane = std::max(1.0f, lightDistance - halfReach);
+        const float farPlane = lightDistance + halfReach + 80.0f;
+        glm::mat4 proj = glm::orthoRH_ZO(-radius, radius, -radius, radius, nearPlane, farPlane);
+        proj[1][1] *= -1.0f;
+        cachedCascadeVP_[std::size_t(cascade)] = proj * glm::translate(glm::mat4(1.0f), snapped - origin) * lightView;
     }
 
     imageBarrier(commandBuffer_, shadowMap_.handle, VK_IMAGE_ASPECT_DEPTH_BIT,
@@ -287,8 +282,6 @@ void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& 
         VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
         VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 3);
 
-    const double earthClearance = std::abs(glm::length(shadowAnchor_) - glm::length(surfacePosition(shadowAnchor_, config)));
-    const double moonClearance = std::abs(glm::length(shadowAnchor_ - celestial.moonPosition) - celestial.moonRadius);
     for (int cascade = 0; cascade < 3; ++cascade) {
     const glm::mat4& shadowVP = cachedCascadeVP_[std::size_t(cascade)];
     VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -303,6 +296,8 @@ void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& 
     render.pDepthAttachment = &depth;
     vkCmdBeginRendering(commandBuffer_, &render);
 
+    const double earthClearance = std::abs(glm::length(shadowAnchor_) - glm::length(surfacePosition(shadowAnchor_, config)));
+    const double moonClearance = std::abs(glm::length(shadowAnchor_ - celestial.moonPosition) - celestial.moonRadius);
     if (cascade < shadowCascades_ && (earthClearance < 1400.0 || moonClearance < 1400.0) && shadowTerrainPipeline_) {
         VkViewport viewport{0, 0, float(shadowMapSize_), float(shadowMapSize_), 0, 1};
         VkRect2D scissor{{0, 0}, {shadowMapSize_, shadowMapSize_}};
@@ -313,12 +308,13 @@ void VulkanRenderer::renderShadowPass(const Camera& camera, const PlanetConfig& 
         PushConstants push{};
         push.viewProjection = shadowVP;
         push.sunDirection = glm::vec4(glm::vec3(celestial.sunDirection), float(solarHours()));
-        if (mask_.terrain && earthClearance < 1400.0) {
-            const ViewFrustum lightFrustum(shadowVP);
+        if (earthClearance < 1400.0) {
             for (const auto key : activeTerrain_) {
+                if (key.tile.level < (cascade == 2 ? 10 : 12)) continue;
                 const auto& chunk = terrainChunks_.at(key);
                 const auto rel = cameraRelative(chunk.origin, shadowAnchor_);
-                if (!lightFrustum.containsSphere(rel + chunk.boundsCenter, chunk.boundsRadius)) continue;
+                const float reach = cascade == 0 ? 95.0f : cascade == 1 ? 260.0f : 780.0f;
+                if (glm::length(rel) > reach) continue;
                 vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &chunk.vertices.handle, &offset);
                 vkCmdBindIndexBuffer(commandBuffer_, chunk.indices.handle, 0, VK_INDEX_TYPE_UINT32);
                 push.patchRelative = glm::vec4(rel, 0.0f);
