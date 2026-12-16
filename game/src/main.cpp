@@ -1209,6 +1209,8 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
     {
         fits::VulkanRenderer renderer(window.get(), initial, diagnostics, validation);
         if (pbr) renderer.setPbrTerrain(true);
+        if (const char* radius = std::getenv("FITS_PBR_RADIUS"))
+            renderer.setPbrTerrainRadius(std::atof(radius));
         fits::TerrainStreamer streamer(planet, lod, initial);
         const int initialLod = initial->maxLevel;
         initial.reset();

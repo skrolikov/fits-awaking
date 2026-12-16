@@ -360,10 +360,6 @@ namespace fits
         push.sunDirection = glm::vec4(glm::vec3(celestial.sunDirection), float(renderStage_));
         drawRocks(camera, config);
         const bool orbitalTerrain = !camera.onMoon && camAlt > 45000.0 && renderStage_ <= 4 && orbitPipeline_;
-        const bool detailedTerrain = pbrTerrain() && detailedPipeline_ && renderStage_ <= 4;
-        vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                          renderStage_ == 8 && wirePipeline_ ? wirePipeline_ : orbitalTerrain ? orbitPipeline_
-                          : detailedTerrain ? detailedPipeline_ : pipeline_);
         if (mask_.terrain)
         {
             const ViewFrustum terrainFrustum(frameVP_);
@@ -389,20 +385,48 @@ namespace fits
             const auto da = ca.origin + glm::dvec3(ca.boundsCenter) - camera.position;
             const auto db = cb.origin + glm::dvec3(cb.boundsCenter) - camera.position;
             return glm::dot(da, da) < glm::dot(db, db); });
-            auto drawTerrainSelection = [&]
+            const bool wireActive = renderStage_ == 8 && wirePipeline_;
+            const VkPipeline baseTerrainPipeline = wireActive ? wirePipeline_ : orbitalTerrain ? orbitPipeline_ : pipeline_;
+            const bool detailedTerrain = pbrTerrain() && detailedPipeline_ && renderStage_ <= 4 && !wireActive && !orbitalTerrain;
+            auto drawTerrainChunk = [&](const ChunkKey &key)
             {
-                for (const auto key : visibleTerrain)
-                {
-                    const auto &chunk = terrainChunks_.at(key);
-                    vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &chunk.vertices.handle, &offset);
-                    vkCmdBindIndexBuffer(commandBuffer_, chunk.indices.handle, 0, VK_INDEX_TYPE_UINT32);
-                    push.patchRelative = glm::vec4(cameraRelative(chunk.origin, camera.position), lodDebug_ ? float(key.tile.level + 1) : 0.0f);
-                    push.patchDirection = glm::vec4(glm::vec3(chunk.origin - textureOrigin_), float(config.radius));
-                    vkCmdPushConstants(commandBuffer_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
-                    vkCmdDrawIndexed(commandBuffer_, chunk.indexCount, 1, 0, 0, 0);
-                }
+                const auto &chunk = terrainChunks_.at(key);
+                vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &chunk.vertices.handle, &offset);
+                vkCmdBindIndexBuffer(commandBuffer_, chunk.indices.handle, 0, VK_INDEX_TYPE_UINT32);
+                push.patchRelative = glm::vec4(cameraRelative(chunk.origin, camera.position), lodDebug_ ? float(key.tile.level + 1) : 0.0f);
+                push.patchDirection = glm::vec4(glm::vec3(chunk.origin - textureOrigin_), float(config.radius));
+                vkCmdPushConstants(commandBuffer_, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+                vkCmdDrawIndexed(commandBuffer_, chunk.indexCount, 1, 0, 0, 0);
             };
-            drawTerrainSelection();
+            if (!detailedTerrain)
+            {
+                vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, baseTerrainPipeline);
+                for (const auto key : visibleTerrain)
+                    drawTerrainChunk(key);
+            }
+            else
+            {
+                std::size_t nearChunks = 0;
+                for (; nearChunks < visibleTerrain.size(); ++nearChunks)
+                {
+                    const auto &chunk = terrainChunks_.at(visibleTerrain[nearChunks]);
+                    const glm::dvec3 delta = chunk.origin + glm::dvec3(chunk.boundsCenter) - camera.position;
+                    if (glm::length(delta) > pbrTerrainRadius_)
+                        break;
+                }
+                if (nearChunks > 0)
+                {
+                    vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, detailedPipeline_);
+                    for (std::size_t i = 0; i < nearChunks; ++i)
+                        drawTerrainChunk(visibleTerrain[i]);
+                }
+                if (nearChunks < visibleTerrain.size())
+                {
+                    vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, baseTerrainPipeline);
+                    for (std::size_t i = nearChunks; i < visibleTerrain.size(); ++i)
+                        drawTerrainChunk(visibleTerrain[i]);
+                }
+            }
         }
         if (moonVertices_.handle && moonIndices_.handle && (camera.onMoon || camAlt > 25000.0))
         {

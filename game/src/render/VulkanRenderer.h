@@ -119,6 +119,8 @@ namespace fits
         void setLodDebug(bool enabled) { lodDebug_ = enabled; }
         void setPbrTerrain(bool enabled) { pbrTerrainEnabled_ = enabled; }
         bool pbrTerrain() const { return pbrTerrainEnabled_ && !detailedPipelineFailed_; }
+        void setPbrTerrainRadius(double meters) { if (meters > 0.0) pbrTerrainRadius_ = meters; }
+        double pbrTerrainRadius() const { return pbrTerrainRadius_; }
         void advanceUniverse(double seconds)
         {
             if (!(seconds > 0.0) || !std::isfinite(seconds))
@@ -247,6 +249,7 @@ namespace fits
         VkPipeline detailedPipeline_ = VK_NULL_HANDLE;
         bool pbrTerrainEnabled_ = false;
         bool detailedPipelineFailed_ = false;
+        double pbrTerrainRadius_ = 900.0;
         VkPipeline orbitPipeline_ = VK_NULL_HANDLE;
         VkPipeline waterPipeline_ = VK_NULL_HANDLE;
         Buffer waterVertices_;
