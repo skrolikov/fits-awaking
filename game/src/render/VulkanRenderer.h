@@ -117,6 +117,8 @@ namespace fits
         const CpuFrameTimings &cpuTimings() const { return cpuTimings_; }
         VkExtent2D renderExtent() const { return extent_; }
         void setLodDebug(bool enabled) { lodDebug_ = enabled; }
+        void setPbrTerrain(bool enabled) { pbrTerrainEnabled_ = enabled; }
+        bool pbrTerrain() const { return pbrTerrainEnabled_ && !detailedPipelineFailed_; }
         void advanceUniverse(double seconds)
         {
             if (!(seconds > 0.0) || !std::isfinite(seconds))
@@ -242,6 +244,9 @@ namespace fits
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
         VkPipelineLayout foliagePipelineLayout_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
+        VkPipeline detailedPipeline_ = VK_NULL_HANDLE;
+        bool pbrTerrainEnabled_ = false;
+        bool detailedPipelineFailed_ = false;
         VkPipeline orbitPipeline_ = VK_NULL_HANDLE;
         VkPipeline waterPipeline_ = VK_NULL_HANDLE;
         Buffer waterVertices_;
@@ -470,7 +475,8 @@ namespace fits
         void createDevice();
         void createCommands();
         bool createSwapchain();
-        void createPipeline(bool foliage = false, bool softCompanion = false, bool rocks = false, bool wire = false, bool orbit = false);
+        void createPipeline(bool foliage = false, bool softCompanion = false, bool rocks = false, bool wire = false, bool orbit = false, bool detailed = false);
+        void ensureDetailedPipeline();
         void uploadRocks(std::shared_ptr<const RockField> snapshot);
         void drawRocks(const Camera &camera, const PlanetConfig &config, const glm::mat4 *projection = nullptr, bool shadow = false);
         void createWaterPipeline();

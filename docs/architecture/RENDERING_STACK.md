@@ -66,12 +66,15 @@
 | `postPipeline_`     | `post.vert`    | `post.frag`            | tonemap + vignette                          |
 | `uiPipeline_` (VisorOverlay) | `ui.vert` | `ui.frag`             | diegetic HUD, visor menu                    |
 
-**`planet-detailed.frag` в бейзлайне не используется.** Он существует в
-дереве (`Game/shaders/planet-detailed.frag`), включён в `CMakeLists.txt`
-(компилируется в `.spv`), но **не загружается** ни одним пайплайном.
-Если кто-то добавит `detailedPipeline_` — это вернёт F2-вылет
-Intel Arc TDR, см. [`STABLE_BASELINE.md`](STABLE_BASELINE.md), раздел
-«Корень F2-вылета».
+**`planet-detailed.frag` в бейзлайне не рендерится по умолчанию.** Он
+существует в дереве, компилируется в `.spv`, и доступен через флаг
+**`--pbr`** (выкл по умолчанию). Флаг включает lazy-сборку
+`detailedPipeline_` и переключение на него в `render()`. **Эксперимент
+на Intel Arc (17.12.2026): пайплайн собирается (131 мс), но на рендере
+поверхности драйвер сбрасывает GPU — `VK_ERROR_DEVICE_LOST`.** Это
+твёрдая потеря устройства, не ловится try/catch. Поэтому **по умолчанию
+флаг выключен** и baseline остаётся стабильным. См.
+`docs/agents/DECISION_LOG.md` O-001.
 
 ## Descriptor set (set 0, `cloudSet_`)
 

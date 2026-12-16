@@ -138,6 +138,9 @@ cd "D:\Fire In The Sky"; git status --short; git log --oneline -3
 # пересборка + smoke (Release)
 & .\Game\build.ps1 -Configuration Release -SmokeTest
 
+# PBR-поверхность (выкл по умолчанию; на Intel Arc — device lost, см. DECISION_LOG O-001)
+& .\Game\out\release\bin\fits.exe --pbr --smoke-test
+
 # только юнит-тесты
 & .\Game\build.ps1 -Configuration Release
 # (ctest запускается внутри build.ps1)

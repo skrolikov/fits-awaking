@@ -128,6 +128,7 @@ namespace fits
                 return false;
             resizePending_ = false;
         }
+        ensureDetailedPipeline();
         check(vkWaitForFences(device_, 1, &frameFence_, VK_TRUE, UINT64_MAX), "Wait for frame");
         const auto cpuAfterFence = SDL_GetPerformanceCounter();
         cpuTimings_.waitMs = double(cpuAfterFence - cpuBegin) * cpuScale;
@@ -359,9 +360,10 @@ namespace fits
         push.sunDirection = glm::vec4(glm::vec3(celestial.sunDirection), float(renderStage_));
         drawRocks(camera, config);
         const bool orbitalTerrain = !camera.onMoon && camAlt > 45000.0 && renderStage_ <= 4 && orbitPipeline_;
+        const bool detailedTerrain = pbrTerrain() && detailedPipeline_ && renderStage_ <= 4;
         vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
                           renderStage_ == 8 && wirePipeline_ ? wirePipeline_ : orbitalTerrain ? orbitPipeline_
-                                                                                              : pipeline_);
+                          : detailedTerrain ? detailedPipeline_ : pipeline_);
         if (mask_.terrain)
         {
             const ViewFrustum terrainFrustum(frameVP_);

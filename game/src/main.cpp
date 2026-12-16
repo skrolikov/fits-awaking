@@ -1177,7 +1177,7 @@ std::uint32_t runWaterPreview(fits::VulkanRenderer& renderer, fits::TerrainStrea
     return frames;
 }
 
-int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview) {
+int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr) {
     SDLRuntime runtime;
     const char* basePath = SDL_GetBasePath();
     if (!basePath) throw std::runtime_error(SDL_GetError());
@@ -1208,6 +1208,7 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
     std::uint32_t frames = 0;
     {
         fits::VulkanRenderer renderer(window.get(), initial, diagnostics, validation);
+        if (pbr) renderer.setPbrTerrain(true);
         fits::TerrainStreamer streamer(planet, lod, initial);
         const int initialLod = initial->maxLevel;
         initial.reset();
@@ -1829,9 +1830,11 @@ int main(int argc, char** argv) {
         bool biomePreview = false;
         bool forestPreview = false;
         bool erosionAtlas = false;
+        bool pbr = false;
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--smoke-test") smoke = true;
+            else if (argument == "--pbr") pbr = true;
             else if (argument == "--validation") validation = true;
             else if (argument == "--no-validation") validation = false;
             else if (argument == "--visor-preview") preview = true;
@@ -1851,7 +1854,7 @@ int main(int argc, char** argv) {
             else if (argument == "--forest-preview") forestPreview = true;
             else if (argument == "--erosion-atlas") erosionAtlas = true;
             else if (argument == "--help") {
-                spdlog::info("fits [--smoke-test] [--validation] [--visor-preview] [--profile] [--profile-low] [--profile-cave] [--profile-terrain] [--water-preview] [--watershed-preview] [--climate-atlas] [--erosion-atlas] [--surface-preview] [--reference-preview] [--relief-preview] [--planet-view-diagnostics] [--biome-atlas] [--biome-preview] [--forest-preview]\nEsc opens the visor. RMB+mouse look, WASD fly, Q/E down/up, Shift boost, wheel speed, F1/F2 views, Home ground overlook, F3 LOD colors, F4 cave entrance, F5 cave interior (noclip), 5 cover, 6 morphology, 7 mesh normals, 8 wireframe, 9 face normals, 0 PBR normals, B biome map, PageUp/PageDown biome viewpoints, F11 fullscreen, F12 screenshot");
+                spdlog::info("fits [--smoke-test] [--validation] [--pbr] [--visor-preview] [--profile] [--profile-low] [--profile-cave] [--profile-terrain] [--water-preview] [--watershed-preview] [--climate-atlas] [--erosion-atlas] [--surface-preview] [--reference-preview] [--relief-preview] [--planet-view-diagnostics] [--biome-atlas] [--biome-preview] [--forest-preview]\n--pbr enables the detailed multi-layer PBR surface shader (off by default for driver stability)\nEsc opens the visor. RMB+mouse look, WASD fly, Q/E down/up, Shift boost, wheel speed, F1/F2 views, Home ground overlook, F3 LOD colors, F4 cave entrance, F5 cave interior (noclip), 5 cover, 6 morphology, 7 mesh normals, 8 wireframe, 9 face normals, 0 PBR normals, B biome map, PageUp/PageDown biome viewpoints, F11 fullscreen, F12 screenshot");
                 return 0;
             } else throw std::runtime_error("Unknown argument: " + std::string(argument));
         }
@@ -1859,7 +1862,7 @@ int main(int argc, char** argv) {
         if (biomeAtlas) return writeBiomeAtlas();
         if (erosionAtlas) return writeErosionAtlas();
         if (biomePreview) writeBiomeAtlas();
-        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview);
+        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr);
     } catch (const std::exception& error) {
         spdlog::error("FITS: {}", error.what());
         return 1;
