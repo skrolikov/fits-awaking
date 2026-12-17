@@ -85,7 +85,8 @@ jobs:
       - name: Configure (${{ steps.resolve.outputs.config }})
         run: |
           $preset = ${{ steps.resolve.outputs.config_lower }}
-          cmake --preset $preset -DFITS_RELEASE_VERSION=${{ steps.resolve.outputs.version }}
+          $version = "${{ steps.resolve.outputs.version }}"
+          cmake --preset $preset -DFITS_RELEASE_VERSION="$version"
 
       - name: Build (${{ steps.resolve.outputs.config }})
         run: cmake --build --preset ${{ steps.resolve.outputs.config_lower }}
