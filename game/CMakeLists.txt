@@ -204,6 +204,20 @@ foreach(diagSkip 0 1 2)
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${diag4Output}")
 endforeach()
+# Surface-composition branch isolation (bits: 1=forest, 2=gravel-triplanar, 4=waves, 8=hydro)
+foreach(diag5Skip 0 1 2 4 8)
+    set(diag5Output "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag5-skip${diag5Skip}.spv")
+    add_custom_command(OUTPUT "${diag5Output}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
+        COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG5_SKIP=${diag5Skip} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag5.frag" -o "${diag5Output}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag5.frag"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
+        VERBATIM)
+    list(APPEND SHADER_OUTPUTS "${diag5Output}")
+endforeach()
 add_custom_target(fits_shaders DEPENDS ${SHADER_OUTPUTS})
 add_dependencies(fits fits_shaders)
 

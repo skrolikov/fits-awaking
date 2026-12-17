@@ -1,5 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+// Pin shared tier-gated modules to the Ultra path (3) for true-cost measurement.
+#define FITS_MAT_TIER 3
 #include "biome.glsl"
 #define FITS_FOREST_INLINE
 #include "../src/world/ForestModel.inc"

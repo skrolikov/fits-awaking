@@ -18,7 +18,7 @@ float sampleSunShadow(vec3 relPos, float ndotl) {
     int id = dist < radii.x ? 0 : (dist < radii.y ? 1 : 2);
     float radius = id == 0 ? radii.x : (id == 1 ? radii.y : radii.z);
     vec4 sc = sceneUBO.cascadeVP[id] * vec4(relPos, 1.0);
-    vec3 proj = sc.xyz / sc.w;
+    vec3 proj = sc.xyz / max(sc.w, 1e-5);
     vec2 uv = proj.xy * 0.5 + 0.5;
     if (uv.x <= 0.01 || uv.x >= 0.99 || uv.y <= 0.01 || uv.y >= 0.99 || proj.z <= 0.0 || proj.z >= 1.0)
         return 1.0;
@@ -27,7 +27,7 @@ float sampleSunShadow(vec3 relPos, float ndotl) {
     float edge = smoothstep(radius * 0.76, radius, dist);
     if (edge > 0.001 && id < 2) {
         vec4 sc2 = sceneUBO.cascadeVP[id + 1] * vec4(relPos, 1.0);
-        vec3 proj2 = sc2.xyz / sc2.w;
+        vec3 proj2 = sc2.xyz / max(sc2.w, 1e-5);
         vec2 uv2 = proj2.xy * 0.5 + 0.5;
         if (uv2.x > 0.01 && uv2.x < 0.99 && uv2.y > 0.01 && uv2.y < 0.99 && proj2.z > 0.0 && proj2.z < 1.0)
             shadow = mix(shadow, shadowPcf(id + 1, uv2, proj2.z, bias * 1.35), edge);

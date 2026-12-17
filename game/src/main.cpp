@@ -291,6 +291,10 @@ int runMaterialBench(fits::VulkanRenderer& renderer, fits::TerrainStreamer& stre
         ++drawn;
     }
     if (drawn < 5) throw std::runtime_error("Material bench could not render a stable surface");
+    // A "PASS" that rendered zero detailed-pipeline chunks is a false positive:
+    // it proves nothing about the PBR path. Treat it as a hard failure.
+    if (renderer.terrainStats().detailedDraws == 0)
+        throw std::runtime_error("Material bench drew 0 detailed-pipeline chunks; PBR path not exercised (raise FITS_PBR_RADIUS)");
     auto minMax = std::minmax_element(terrain.begin(), terrain.end());
     std::string frameDump;
     for (size_t i = 0; i < terrain.size(); ++i) {

@@ -2,7 +2,11 @@
     bool surfaceRock = biomeHollow < -0.5;
     float normalDetail = max(rawCavity, 1.0 - smoothstep(5000.0, 100000.0, distanceToCamera));
     vec3 uploadedN = normalize(mix(radial, normalize(worldNormal), normalDetail));
-    vec3 faceN = normalize(cross(dFdx(relativePosition), dFdy(relativePosition)));
+    vec3 faceTangent = cross(dFdx(relativePosition), dFdy(relativePosition));
+    float faceLen = length(faceTangent);
+    // Degenerate screen-space derivatives (silhouette / sub-pixel pixels) can make the
+    // cross product zero-length; normalizing that is undefined and yields NaN.
+    vec3 faceN = faceLen > 1e-9 ? faceTangent / faceLen : uploadedN;
     if (dot(faceN, uploadedN) < 0.0) faceN = -faceN;
     float correction = max(0.25 - dot(uploadedN, faceN), 0.0) * (1.0 - rawCavity)
         * (1.0 - smoothstep(2500.0, 6000.0, distanceToCamera));

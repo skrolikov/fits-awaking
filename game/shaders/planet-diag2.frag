@@ -1,5 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+// Probes include the shared tier-gated modules; pin them to the Ultra path
+// (3) so measurements reflect true full cost, not the silently-degraded Low path.
+#define FITS_MAT_TIER 3
 #include "biome.glsl"
 #define FITS_FOREST_INLINE
 #include "../src/world/ForestModel.inc"
