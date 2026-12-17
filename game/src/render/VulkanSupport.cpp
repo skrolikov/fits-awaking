@@ -1,4 +1,5 @@
 #include "render/VulkanSupport.h"
+#include <spdlog/spdlog.h>
 #include <cstdint>
 #include <fstream>
 #include <stdexcept>
@@ -45,6 +46,22 @@ void imageBarrier(VkCommandBuffer command, VkImage image, VkImageAspectFlags asp
     dependency.imageMemoryBarrierCount = 1;
     dependency.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(command, &dependency);
+}
+
+void logDeviceLossDiagnosis(VkDevice device) {
+    spdlog::warn("DEVICE LOSS diagnostic:");
+    spdlog::warn("  VK_EXT_device_fault is NOT exposed by this Intel Arc driver, so no in-driver");
+    spdlog::warn("  GPU hang/halt dump (VkDeviceFaultInfoEXT) is available.");
+    spdlog::warn("  Supported alternative: VK_LAYER_LUNARG_crash_diagnostic (LunarG crash/hang debug).");
+    spdlog::warn("  Re-run the failing scenario under that layer, e.g.:");
+    spdlog::warn("    set VK_LAYER_LUNARG_crash_diagnostic=1");
+    spdlog::warn("    fits.exe --smoke-test --pbr   (or the exact command that lost the device)");
+    spdlog::warn("  It emits a GPU progress trace that names the stuck command buffer/queue index.");
+    if (device) {
+        spdlog::warn("  Logical device handle still alive: {:p}", static_cast<void*>(device));
+        spdlog::warn("  If vkGetDeviceFaultInfoEXT were callable it would run here, but the");
+        spdlog::warn("  extension is absent, so we stop at driver-level reporting.");
+    }
 }
 
 }

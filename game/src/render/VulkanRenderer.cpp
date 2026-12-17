@@ -21,6 +21,7 @@ namespace fits
 
     using render_detail::check;
     using render_detail::imageBarrier;
+    using render_detail::logDeviceLossDiagnosis;
     using render_detail::kLocalFaces;
     using render_detail::kLocalLights;
     using render_detail::kLocalRadius;
@@ -639,8 +640,21 @@ namespace fits
         submit.signalSemaphoreInfoCount = 1;
         submit.pSignalSemaphoreInfos = &signal;
         check(vkResetFences(device_, 1, &frameFence_), "Reset frame fence");
+        if (std::getenv("FITS_TRACE_SUBMIT"))
+        {
+            const auto& ts = terrainStats_;
+            spdlog::info("SUBMIT: activeChunks={} tris={} detailedDraws={} maxLevel={} volChunks={} | terrainPipeline={} detailedPipeline={} orbitPipeline={} pbrOn={}",
+                ts.activeChunks, ts.triangles, ts.detailedDraws, ts.maxLevel, ts.volumeChunks,
+                pipeline_ ? "set" : "null", detailedPipeline_ ? "set" : "null",
+                orbitPipeline_ ? "set" : "null", pbrTerrain());
+        }
         cpuTimings_.prepareMs = double(SDL_GetPerformanceCounter() - cpuAfterFence) * cpuScale - cpuTimings_.acquireMs;
-        check(vkQueueSubmit2(queue_, 1, &submit, frameFence_), "Submit frame");
+        const VkResult submitResult = vkQueueSubmit2(queue_, 1, &submit, frameFence_);
+        if (submitResult == VK_ERROR_DEVICE_LOST) {
+            logDeviceLossDiagnosis(device_);
+            throw std::runtime_error("Submit frame failed: VK_ERROR_DEVICE_LOST (driver reset; see diagnosis above)");
+        }
+        check(submitResult, "Submit frame");
         timestampsPending_ = timestamps_ != VK_NULL_HANDLE;
         imageInitialized_[index] = true;
         depthInitialized_ = true;

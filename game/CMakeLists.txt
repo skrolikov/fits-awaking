@@ -43,6 +43,41 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(Jolt CONFIG REQUIRED)
 find_package(unofficial-openfbx CONFIG REQUIRED)
 find_program(GLSLC glslc HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
+# glslc in this Vulkan SDK (1.4.321.1) rejects --depfile but accepts make-style
+# -MD -MF. glslangValidator also supports --depfile. Either is fine for emitting
+# a depfile artifact; CMake itself does not consume .d files, so the authoritative
+# rebuild trigger below is a recursive include scan computed at configure time.
+
+# Collect the transitive GLSL #include closure of a shader source.
+# GL_GOOGLE_include_directive resolves a bare/relative path against the directory
+# of the file that contains the directive. Result is deduplicated absolute paths.
+function(fits_glsl_deps source out_var)
+    set(seen "")
+    set(stack "${source}")
+    set(all "")
+    list(GET stack 0 stack_top)
+    while(stack)
+        list(POP_BACK stack stack_top)
+        get_filename_component(abs "${stack_top}" ABSOLUTE)
+        if(abs IN_LIST seen)
+            continue()
+        endif()
+        list(APPEND seen "${abs}")
+        if(NOT EXISTS "${abs}")
+            message(FATAL_ERROR "GLSL include not found: ${abs} (pulled in by ${source})")
+        endif()
+        list(APPEND all "${abs}")
+        file(STRINGS "${abs}" lines LIMIT_COUNT 4000)
+        foreach(line IN LISTS lines)
+            if(line MATCHES "^[[:space:]]*#[[:space:]]*include[[:space:]]+\"([^\"]+)\"")
+                get_filename_component(base "${abs}" DIRECTORY)
+                get_filename_component(resolved "${base}/${CMAKE_MATCH_1}" ABSOLUTE)
+                list(APPEND stack "${resolved}")
+            endif()
+        endforeach()
+    endwhile()
+    set(${out_var} "${all}" PARENT_SCOPE)
+endfunction()
 
 find_package(Threads REQUIRED)
 add_library(fits_world src/world/Planet.cpp src/world/Camera.cpp src/world/TerrainStreaming.cpp src/world/TerrainDensity.cpp src/world/VolumeMesher.cpp src/world/Foliage.cpp src/world/Climate.cpp src/world/Biome.cpp src/world/Atmosphere.cpp src/world/TreeLibrary.cpp src/world/GrassLibrary.cpp src/world/Celestial.cpp src/world/TerrainMaterial.cpp src/world/Hydrology.cpp src/world/WaterSurface.cpp src/world/CharacterAssets.cpp src/world/PhysicalCharacter.cpp src/ui/VisorMenu.cpp)
@@ -84,41 +119,23 @@ set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DI
 
 foreach(shader planet.vert planet.frag planet-detailed.frag planet-diag.frag planet-orbit.frag companion.frag rock.vert rock.frag water.vert water.frag foliage.vert foliage.frag foliage-shadow.frag grass.vert grass.frag sky.vert sky.frag character.vert character.frag post.vert post.frag loglum.frag campfire.vert campfire.frag flame.vert flame.frag ui.vert ui.frag hiz.comp)
     set(output "${CMAKE_BINARY_DIR}/bin/shaders/${shader}.spv")
+    # Automatic include tracking: compute the transitive #include closure so a
+    # rebuild is triggered whenever any GLSL module or shared .inc changes.
+    fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" shader_deps)
+    # Also emit a real depfile artifact for external tooling as a cross-check.
+    # Not listed as a command OUTPUT to avoid multiple-command ownership of one
+    # file (several variants compile the same source).
+    set(depfile "${CMAKE_BINARY_DIR}/bin/shaders/${shader}.spv.d")
     add_custom_command(OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
-        COMMAND "${GLSLC}" --target-env=vulkan1.3 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${output}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/TerrainSurfaceModel.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/RockStructure.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/BiomeCatalog.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/BiomeModel.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/ForestModel.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/biome.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/noise.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/clouds.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/shadows.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/biome-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/triplanar-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/snow.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-composition.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-lighting.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/palettes.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/tone-map.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/surface-state.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/geometry-diagnostic.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/material-selection.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/material-sampling.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/material-diagnostic.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet/lighting.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/TerrainMaterials.inc"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/world/TerrainPalettes.inc"
+        COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -MD -MF "${depfile}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${output}"
+        DEPENDS ${shader_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${output}")
 endforeach()
+# Shared include closures for the planet-detailed family (source + transitive modules).
+fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed.frag" dtd_deps)
+fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag2.frag" dd2_deps)
 # Material LOD tiers: 0=Low, 1=Medium, 2=High. Tier 3 (Ultra) is the base
 # planet-detailed.frag.spv above (FITS_MAT_TIER defaults to 3). Same shared
 # source, so tiers never drift; only the compile-time DCE differs.
@@ -127,19 +144,7 @@ foreach(matTier 0 1 2)
     add_custom_command(OUTPUT "${tierOutput}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
         COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_MAT_TIER=${matTier} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed.frag" -o "${tierOutput}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed.frag"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/noise.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/clouds.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/shadows.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/biome-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/triplanar-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/snow.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-composition.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-lighting.glsl"
+        DEPENDS ${dtd_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${tierOutput}")
 endforeach()
@@ -148,19 +153,7 @@ foreach(diagStep 1 2 3 4 5)
     add_custom_command(OUTPUT "${diagOutput}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
         COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG_STEPS=${diagStep} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag2.frag" -o "${diagOutput}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag2.frag"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/noise.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/clouds.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/shadows.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/biome-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/triplanar-materials.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/snow.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-composition.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-lighting.glsl"
+        DEPENDS ${dd2_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${diagOutput}")
 endforeach()
@@ -169,52 +162,39 @@ set(diagOutput "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag2-step2-noearly.spv")
 add_custom_command(OUTPUT "${diagOutput}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
     COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG_STEPS=2 -DFITS_EARLY_FX=0 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag2.frag" -o "${diagOutput}"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag2.frag"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/noise.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/clouds.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/shadows.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/biome-materials.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/triplanar-materials.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/snow.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
+    DEPENDS ${dd2_deps}
     VERBATIM)
 list(APPEND SHADER_OUTPUTS "${diagOutput}")
 # Fine bisect: camera-bodies only (only=1) vs +surface-geometry (only=2)
 foreach(diagOnly 1 2)
+    fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag3.frag" dd3_deps)
     set(diag3Output "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag3-only${diagOnly}.spv")
     add_custom_command(OUTPUT "${diag3Output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
         COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG_ONLY=${diagOnly} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag3.frag" -o "${diag3Output}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag3.frag"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
+        DEPENDS ${dd3_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${diag3Output}")
 endforeach()
 # Surface-geometry branch isolation
 foreach(diagSkip 0 1 2)
+    fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag4.frag" dd4_deps)
     set(diag4Output "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag4-skip${diagSkip}.spv")
     add_custom_command(OUTPUT "${diag4Output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
         COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG_SKIP=${diagSkip} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag4.frag" -o "${diag4Output}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag4.frag"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
+        DEPENDS ${dd4_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${diag4Output}")
 endforeach()
 # Surface-composition branch isolation (bits: 1=forest, 2=gravel-triplanar, 4=waves, 8=hydro)
 foreach(diag5Skip 0 1 2 4 8)
+    fits_glsl_deps("${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag5.frag" dd5_deps)
     set(diag5Output "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag5-skip${diag5Skip}.spv")
     add_custom_command(OUTPUT "${diag5Output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
         COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_DIAG5_SKIP=${diag5Skip} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag5.frag" -o "${diag5Output}"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-diag5.frag"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
-            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
+        DEPENDS ${dd5_deps}
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${diag5Output}")
 endforeach()

@@ -421,6 +421,8 @@ bool VulkanRenderer::createSwapchain() {
 void VulkanRenderer::destroySwapchain() {
     if (wirePipeline_) vkDestroyPipeline(device_, wirePipeline_, nullptr);
     wirePipeline_ = VK_NULL_HANDLE;
+    if (detailedPipeline_) vkDestroyPipeline(device_, detailedPipeline_, nullptr);
+    detailedPipeline_ = VK_NULL_HANDLE;
     if (rockPipeline_) vkDestroyPipeline(device_, rockPipeline_, nullptr);
     rockPipeline_ = VK_NULL_HANDLE;
     if (orbitPipeline_) vkDestroyPipeline(device_, orbitPipeline_, nullptr);
@@ -474,6 +476,87 @@ void VulkanRenderer::saveCapture(const std::filesystem::path& path) {
     SDL_DestroySurface(surface);
     if (!saved) throw std::runtime_error(SDL_GetError());
     spdlog::info("Screenshot: {}", path.string());
+}
+
+namespace {
+
+// Reports the support status of one extension name.
+void reportExtension(const char* name, bool have) {
+    spdlog::info("  {:44s} {}", name, have ? "SUPPORTED" : "-");
+}
+
+} // namespace
+
+// Static capability enumeration: instance + physical device + layers only.
+// No logical device is created and no work is submitted, so this is safe to run
+// headless and cannot trigger a device loss. Closes audit items 3 & 5.
+// (Free function; does not touch VulkanRenderer state.)
+void listVulkanCapabilities() {
+    check(volkInitialize(), "Load Vulkan");
+    std::vector<std::string> wantExt = {
+        "VK_EXT_device_fault", "VK_EXT_debug_marker", "VK_EXT_validation_features",
+        "VK_EXT_tooling_info", "VK_EXT_swapchain", "VK_EXT_dynamic_rendering_local_read",
+        "VK_KHR_swapchain", "VK_KHR_dynamic_rendering", "VK_EXT_synchronization2",
+    };
+
+    std::uint32_t count = 0;
+    check(vkEnumerateInstanceLayerProperties(&count, nullptr), "Enumerate instance layers");
+    std::vector<VkLayerProperties> layers(count);
+    check(vkEnumerateInstanceLayerProperties(&count, layers.data()), "Read instance layers");
+
+    std::uint32_t instExtCount = 0;
+    check(vkEnumerateInstanceExtensionProperties(nullptr, &instExtCount, nullptr), "Enumerate instance extensions");
+    std::vector<VkExtensionProperties> instExt(instExtCount);
+    check(vkEnumerateInstanceExtensionProperties(nullptr, &instExtCount, instExt.data()), "Read instance extensions");
+    const auto haveInst = [&](const char* name) {
+        return std::any_of(instExt.begin(), instExt.end(), [&](const auto& e) { return std::strcmp(e.extensionName, name) == 0; });
+    };
+
+    VkInstance instance{};
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "FITS capability probe";
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    info.pApplicationInfo = &app;
+    check(vkCreateInstance(&info, nullptr, &instance), "Create probe instance");
+    volkLoadInstance(instance);
+
+    std::uint32_t devCount = 0;
+    check(vkEnumeratePhysicalDevices(instance, &devCount, nullptr), "Enumerate GPUs");
+    std::vector<VkPhysicalDevice> devices(devCount);
+    check(vkEnumeratePhysicalDevices(instance, &devCount, devices.data()), "Read GPUs");
+
+    spdlog::info("=== VULKAN CAPABILITIES (instance/device enumeration, NO logical device, NO render) ===");
+    spdlog::info("instance layers:");
+    if (layers.empty()) spdlog::info("  (none)");
+    for (const auto& l : layers)
+        spdlog::info("  {:44s} api v{}.{} {}", l.layerName, l.specVersion / 10000, (l.specVersion / 100) % 100, l.description ? l.description : "");
+    spdlog::info("instance extensions of interest:");
+    for (const auto& name : wantExt) reportExtension(name.c_str(), haveInst(name.c_str()));
+    for (std::uint32_t i = 0; i < devCount; ++i) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(devices[i], &props);
+        spdlog::info("GPU[{}]: {} (type {})", i, props.deviceName, int(props.deviceType));
+        std::uint32_t dExtCount = 0;
+        check(vkEnumerateDeviceExtensionProperties(devices[i], nullptr, &dExtCount, nullptr), "Enumerate GPU extensions");
+        std::vector<VkExtensionProperties> dExt(dExtCount);
+        check(vkEnumerateDeviceExtensionProperties(devices[i], nullptr, &dExtCount, dExt.data()), "Read GPU extensions");
+        const auto haveDev = [&](const char* name) {
+            return std::any_of(dExt.begin(), dExt.end(), [&](const auto& e) { return std::strcmp(e.extensionName, name) == 0; });
+        };
+        spdlog::info("  device extensions of interest:");
+        for (const auto& name : wantExt) reportExtension(name.c_str(), haveDev(name.c_str()));
+        VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+        VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        features.pNext = &f13;
+        vkGetPhysicalDeviceFeatures2(devices[i], &features);
+        spdlog::info("  features: dynamicRendering={} sync2={} demote={}",
+            f13.dynamicRendering ? "y" : "n", f13.synchronization2 ? "y" : "n", f13.shaderDemoteToHelperInvocation ? "y" : "n");
+    }
+    spdlog::info("validation layer present: {}",
+        std::any_of(layers.begin(), layers.end(), [](const auto& l) { return std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0; }) ? "yes" : "NO");
+    spdlog::info("=== END ===");
+    vkDestroyInstance(instance, nullptr);
 }
 
 }

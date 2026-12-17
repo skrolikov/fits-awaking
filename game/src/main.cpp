@@ -5,6 +5,7 @@
 #include "world/ClimateField.h"
 #include "world/Geology.h"
 #include "world/TerrainMaterial.h"
+#include "world/TerrainDensity.h"
 #include "world/SurfaceMorphology.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -407,6 +408,101 @@ int runMinimalRepro(fits::VulkanRenderer& renderer, fits::TerrainStreamer& strea
         int(tier), pbrRadius, maxDetailed, stats.activeChunks, stats.triangles,
         medianOf(terrain), *minMax.first, *minMax.second, medianOf(total));
     spdlog::info("MINIMAL-REPRO PASS (no device lost, no validation error)");
+    return 0;
+}
+
+// Truly isolated scenario: exactly ONE cave volume chunk, built synchronously and
+// fed directly to the renderer. No TerrainStreamer, no request(), no background
+// LOD/quadtree updates, no quadtree selection of other tiles. This is the minimal
+// unit to decide whether a single detailed draw can hold under TDR / whether the
+// fault is per-pixel (shader) vs aggregate (chunk count / streaming).
+int runIsolatedChunk(fits::VulkanRenderer& renderer, fits::Camera& camera,
+    const fits::PlanetConfig& planet, const std::filesystem::path& output) {
+    using Clock = std::chrono::steady_clock;
+    auto pump = [&] {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT) throw std::runtime_error("Isolated chunk interrupted");
+        }
+    };
+    const auto tier = static_cast<fits::GraphicsTier>(
+        std::clamp(std::getenv("FITS_TIER") ? std::atoi(std::getenv("FITS_TIER")) : 3, 0, 3));
+    const double pbrRadius = std::getenv("FITS_PBR_RADIUS") ? std::atof(std::getenv("FITS_PBR_RADIUS")) : 120.0;
+    const int samples = std::getenv("FITS_SAMPLES") ? std::atoi(std::getenv("FITS_SAMPLES")) : 30;
+    spdlog::info("ISOLATED-CHUNK config: tier={} pbrRadius={:.1f}m samples={} validation=ON",
+        int(tier), pbrRadius, samples);
+
+    auto settings = renderer.graphics();
+    settings.setAll(fits::GraphicsTier::High);
+    settings.materials = tier;
+    renderer.setGraphics(settings);
+    renderer.setPbrTerrain(true);
+    renderer.setPbrTerrainRadius(pbrRadius);
+
+    // Build the single cave volume chunk synchronously — no streamer, no threads.
+    const auto cave = fits::makeCaveSite(planet);
+    const int segments = settings.terrainLod().segments;
+    const fits::TerrainChunk chunk = fits::buildVolumeChunk(planet, {cave.tile, 0, true, segments}, 16, 64);
+    spdlog::info("ISOLATED-CHUNK mesh: tile=face{} L{} ({},{}) segments={} verts={} indices={}",
+        cave.tile.face, cave.tile.level, cave.tile.x, cave.tile.y, segments,
+        chunk.vertices.size(), chunk.indices.size());
+
+    fits::TerrainSnapshot snapshot;
+    snapshot.revision = 1;
+    snapshot.camera = camera.position;
+    snapshot.chunks.push_back(std::shared_ptr<const fits::TerrainChunk>(new fits::TerrainChunk(chunk)));
+    snapshot.generated = 1;
+    snapshot.maxLevel = cave.tile.level;
+    renderer.queueTerrain(std::make_shared<const fits::TerrainSnapshot>(std::move(snapshot)));
+
+    // Camera inside the cave passage so the interior PBR path is exercised.
+    camera.resetCave(planet, true);
+    spdlog::info("ISOLATED-CHUNK camera: position=({:.2f}, {:.2f}, {:.2f}) focal={:.1f}mm inspection={}",
+        camera.position.x, camera.position.y, camera.position.z,
+        camera.focalLengthMm, camera.inspection);
+
+    fits::RenderMask terrainOnly;
+    terrainOnly.terrain = true;
+    renderer.setRenderMask(terrainOnly);
+
+    // Warm-up (JIT pipeline compile, first-frame allocations). No streaming calls.
+    for (int i = 0; i < 10; ++i) {
+        pump();
+        if (!renderer.draw(camera, planet))
+            throw std::runtime_error("ISOLATED-CHUNK warm-up draw failed at frame " + std::to_string(i) +
+                " (possible VK_ERROR_DEVICE_LOST) — stopping, not retrying");
+        SDL_Delay(2);
+    }
+
+    // Steady state: render the single chunk only.
+    std::vector<double> terrain, total;
+    int drawn = 0;
+    std::uint32_t maxDetailed = 0;
+    for (int i = 0; i < samples; ++i) {
+        pump();
+        if (!renderer.draw(camera, planet))
+            throw std::runtime_error("ISOLATED-CHUNK steady draw failed at frame " + std::to_string(i) +
+                " (possible VK_ERROR_DEVICE_LOST) — stopping, not retrying");
+        const auto t = renderer.gpuTimings();
+        if (renderer.gpuMilliseconds() < 0.0) { SDL_Delay(2); continue; }
+        terrain.push_back(t.terrainMs);
+        total.push_back(t.totalMs);
+        maxDetailed = std::max<std::size_t>(maxDetailed, renderer.terrainStats().detailedDraws);
+        spdlog::info("ISOLATED-CHUNK frame {}: terrain={:.2f}ms total={:.2f}ms detailedDraws={} chunks={} tris={}",
+            i, t.terrainMs, t.totalMs, renderer.terrainStats().detailedDraws,
+            renderer.terrainStats().activeChunks, renderer.terrainStats().triangles);
+        ++drawn;
+    }
+    if (drawn < 5) throw std::runtime_error("Isolated chunk could not render a stable surface");
+    if (maxDetailed == 0)
+        throw std::runtime_error("ISOLATED-CHUNK did not exercise the PBR path (detailedDraws=0). Check cave position / pbrRadius.");
+    auto minMax = std::minmax_element(terrain.begin(), terrain.end());
+    const auto& stats = renderer.terrainStats();
+    spdlog::info("ISOLATED-CHUNK tier={} pbrRadius={:.1f}m detailedDraws_max={} chunks={} tris={} "
+        "terrain_median={:.2f}ms terrain_min={:.2f}ms terrain_max={:.2f}ms total_median={:.2f}ms",
+        int(tier), pbrRadius, maxDetailed, stats.activeChunks, stats.triangles,
+        medianOf(terrain), *minMax.first, *minMax.second, medianOf(total));
+    spdlog::info("ISOLATED-CHUNK PASS (one chunk, no background streaming, no device lost)");
     return 0;
 }
 
@@ -1353,7 +1449,7 @@ std::uint32_t runWaterPreview(fits::VulkanRenderer& renderer, fits::TerrainStrea
     return frames;
 }
 
-int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr, bool materialBench, bool minimalRepro) {
+int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr, bool materialBench, bool minimalRepro, bool isolatedChunk) {
     SDLRuntime runtime;
     const char* basePath = SDL_GetBasePath();
     if (!basePath) throw std::runtime_error(SDL_GetError());
@@ -1401,6 +1497,9 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
         }
         if (minimalRepro) {
             return runMinimalRepro(renderer, streamer, camera, planet, output);
+        }
+        if (isolatedChunk) {
+            return runIsolatedChunk(renderer, camera, planet, output);
         }
         if (profile == 2 || profile == 3) {
             auto settings = renderer.graphics();
@@ -2006,6 +2105,14 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
 
 int main(int argc, char** argv) {
     try {
+        // Early exit paths that must not create an SDL window or a Vulkan device.
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view argument(argv[i]);
+            if (argument == "--list-vulkan") {
+                fits::listVulkanCapabilities();
+                return 0;
+            }
+        }
         bool smoke = false;
         bool validation = false;
         bool preview = false;
@@ -2025,12 +2132,14 @@ int main(int argc, char** argv) {
         bool pbr = false;
         bool materialBench = false;
         bool minimalRepro = false;
+        bool isolatedChunk = false;
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--smoke-test") smoke = true;
             else if (argument == "--pbr") pbr = true;
             else if (argument == "--material-bench") { pbr = true; materialBench = true; }
             else if (argument == "--minimal-repro") { pbr = true; minimalRepro = true; validation = true; }
+            else if (argument == "--isolated-chunk") { pbr = true; isolatedChunk = true; validation = true; }
             else if (argument == "--validation") validation = true;
             else if (argument == "--no-validation") validation = false;
             else if (argument == "--visor-preview") preview = true;
@@ -2058,7 +2167,7 @@ int main(int argc, char** argv) {
         if (biomeAtlas) return writeBiomeAtlas();
         if (erosionAtlas) return writeErosionAtlas();
         if (biomePreview) writeBiomeAtlas();
-        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr, materialBench, minimalRepro);
+        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr, materialBench, minimalRepro, isolatedChunk);
     } catch (const std::exception& error) {
         spdlog::error("FITS: {}", error.what());
         return 1;

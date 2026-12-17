@@ -533,4 +533,6 @@ namespace fits
         void saveCapture(const std::filesystem::path &path);
     };
 
+    void listVulkanCapabilities();
+
 }

@@ -92,3 +92,35 @@ VUID-ошибки **до** device loss — только 10 benign interface warn
 Это **не** доказывает, что сбой не VUID-нарушение (validation может не поспевать при
 hang), но это **слабо** согласуется с грубым VUID-нарушением (OOB texture, invalid
 descriptor), которое обычно ловится до device loss.
+
+## 8. Новый сценарий `--isolated-chunk` (17.12.2026 15:30) — подготовлен, НЕ запущен
+
+Предыдущий запуск **не был** изолированным: фоновый `TerrainStreamer` загрузил
+27 + 384 чанка (819 k triangles) до сбоя, и `detailedDraws` не был измерен.
+`--isolated-chunk` устраняет оба фактора:
+
+1. **Ноль фонового стриминга.** `runIsolatedChunk` (`main.cpp`) синхронно строит
+   ровно один `buildVolumeChunk` (пещера, 16 сегм., 64 ячеек) и подаёт его через
+   `queueTerrain` с `revision=1`. `queueTerrain` (revision > 0) **полностью заменяет**
+   `activeTerrain_` — все чанки из стартового LOD-дерева (`initial`) удаляются.
+   В кадре остаётся **один** чанк. `TerrainStreamer` не получает `request()` и не
+   работает вообще.
+2. **Измеряемый `detailedDraws`.** Guard: `maxDetailed == 0` → fail. Плюс
+   `FITS_TRACE_SUBMIT=1` печатает `detailedDraws`, `chunks`, `tris`, pipeline'ы
+   **каждый кадр перед `vkQueueSubmit`**.
+
+Параметры (одна переменная за раз, как раньше):
+`FITS_TIER` (0..3), `FITS_PBR_RADIUS` (по умолч. 120), `FITS_SAMPLES` (30),
+`FITS_WIN_W`/`FITS_WIN_H` (256×256 для минимума). Validation ON (принудительно).
+
+```powershell
+$env:FITS_TRACE_SUBMIT="1"; $env:FITS_TIER="0"; $env:FITS_PBR_RADIUS="120"
+$env:FITS_SAMPLES="30"; $env:FITS_WIN_W="256"; $env:FITS_WIN_H="256"
+& .\out\debug\bin\fits.exe --isolated-chunk
+```
+
+**Дискриминация:** один чанк + один tier + малое покрытие.
+- PASS → per-pixel UB в detailed-пикселе **маловероятен** (TDR-cost на 1 чанке маловероятен) → ищем на стороне aggregate/стриминга.
+- DEVICE_LOST → UB **локализуется** в одном чанке/пикселе → дальше `VK_LAYER_LUNARG_crash_diagnostic` (см. GPU_DEVICE_LOST_ANALYSIS.md, П4) + `spirv-dis`.
+
+**НЕ запущен** — GPU-рендеринг только с разрешения пользователя.
