@@ -4,10 +4,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'game/**'
       - 'Game/**'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
+      - 'game/**'
       - 'Game/**'
       - '.github/workflows/ci.yml'
 
@@ -23,7 +25,7 @@ env:
 jobs:
   build-and-test:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
@@ -40,6 +42,14 @@ jobs:
           version: ${{ env.VULKAN_SDK_VERSION }}
           cache: true
 
+      - name: Cache vcpkg
+        uses: actions/cache@v4
+        with:
+          path: |
+            game/.vcpkg
+            game/out/vcpkg_installed
+          key: vcpkg-${{ runner.os }}-${{ env.VCPKG_BASELINE }}-${{ hashFiles('game/vcpkg.json') }}
+
       - name: Bootstrap vcpkg (pinned baseline)
         run: |
           if (!(Test-Path .vcpkg)) {
@@ -49,23 +59,18 @@ jobs:
           if ($actual -ne $env:VCPKG_BASELINE) { throw "vcpkg baseline mismatch: expected $env:VCPKG_BASELINE, got $actual" }
           if (!(Test-Path .vcpkg/vcpkg.exe)) { .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics }
 
-      - name: Set up MSVC developer environment (cl + ninja on PATH)
+      - name: MSVC developer command prompt
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Locate Ninja
         run: |
+          if (Get-Command ninja -ErrorAction SilentlyContinue) { ninja --version; exit 0 }
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          if (!(Test-Path $vswhere)) { throw 'vswhere.exe not found - no Visual Studio on this runner' }
-          $vs = & $vswhere -all -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -Last 1
-          if (-not $vs) { throw 'No Visual Studio with the C++ x64 toolset was found' }
-          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
-          $envLines = & cmd.exe /s /c "`"$devCmd`" -arch=x64 -host_arch=x64 >nul 2>&1 && set"
-          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd.bat failed with exit code $LASTEXITCODE" }
-          $count = 0
-          foreach ($line in $envLines) {
-            if ($line -match '^([^=]+)=(.*)$' -and $Matches[1] -notmatch '^(GITHUB_|RUNNER_)') {
-              "${Matches[1]}=${Matches[2]}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-              $count++
-            }
-          }
-          "Exported $count env vars to GITHUB_ENV (cl, ninja, MSVC, Windows SDK)."
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $ninja = Get-ChildItem -Path $vs -Filter ninja.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $ninja) { throw 'ninja.exe was not found on PATH or under Visual Studio' }
+          [System.IO.File]::AppendAllText($env:GITHUB_PATH, $ninja.DirectoryName + [Environment]::NewLine)
+          "Using $($ninja.FullName)"
 
       - name: Configure (Debug)
         run: cmake --preset debug

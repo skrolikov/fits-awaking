@@ -7,7 +7,19 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 
+namespace {
+
+bool characterAssetsPresent() {
+    const char* base = SDL_GetBasePath();
+    if (!base) return false;
+    const auto mesh = std::filesystem::path(base) / "assets" / "animations" / "Characters" / "UEFN_Mannequin" / "Meshes" / "SKM_UEFN_Mannequin.FBX";
+    return std::filesystem::exists(mesh);
+}
+
+}
+
 TEST_CASE("FBX character importer loads both UEFN Mannequin and High-Detail Mannequin with valid skeletons and skin weights") {
+    if (!characterAssetsPresent()) SKIP("character assets are gitignored and are not in this checkout");
     const char* base = SDL_GetBasePath();
     REQUIRE(base != nullptr);
     const std::filesystem::path root(base);
@@ -63,6 +75,7 @@ TEST_CASE("FBX character importer loads both UEFN Mannequin and High-Detail Mann
 }
 
 TEST_CASE("Jolt Physics Active Ragdoll stands on inclined terrain, adapts feet via IK, leans into slope and recovers from push") {
+    if (!characterAssetsPresent()) SKIP("character assets are gitignored and are not in this checkout");
     const char* base = SDL_GetBasePath();
     REQUIRE(base != nullptr);
     const std::filesystem::path root(base);
@@ -107,6 +120,7 @@ TEST_CASE("Jolt Physics Active Ragdoll stands on inclined terrain, adapts feet v
 }
 
 TEST_CASE("Playable character walks, sprints, crouches and jumps on the tangent frame") {
+    if (!characterAssetsPresent()) SKIP("character assets are gitignored and are not in this checkout");
     const char* base = SDL_GetBasePath();
     REQUIRE(base != nullptr);
     const std::filesystem::path root(base);
@@ -198,6 +212,7 @@ TEST_CASE("Playable character walks, sprints, crouches and jumps on the tangent 
 }
 
 TEST_CASE("Playable slope walk keeps the body on the surface") {
+    if (!characterAssetsPresent()) SKIP("character assets are gitignored and are not in this checkout");
     const char* base = SDL_GetBasePath();
     REQUIRE(base != nullptr);
     const auto mesh = fits::loadCharacterMeshFbx(std::filesystem::path(base) / "assets" / "animations" / "Characters" / "UEFN_Mannequin" / "Meshes" / "SKM_UEFN_Mannequin.FBX");
@@ -265,6 +280,7 @@ TEST_CASE("Playable slope walk keeps the body on the surface") {
 }
 
 TEST_CASE("Walking keeps the character facing while the tangent frame moves") {
+    if (!characterAssetsPresent()) SKIP("character assets are gitignored and are not in this checkout");
     const char* base = SDL_GetBasePath();
     REQUIRE(base != nullptr);
     const auto mesh = fits::loadCharacterMeshFbx(std::filesystem::path(base) / "assets" / "animations" / "Characters" / "UEFN_Mannequin" / "Meshes" / "SKM_UEFN_Mannequin.FBX");

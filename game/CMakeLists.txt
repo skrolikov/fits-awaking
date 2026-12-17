@@ -156,8 +156,12 @@ set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"built_at\": \"${FITS_BUILD_
 set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"vcpkg_baseline\": \"9e593bb18ea69cc5095e012465dcd675a822ed0d\"\n")
 set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/bin/BUILD_INFO.json" "${FITS_BUILD_INFO_JSON}")
-set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/terrain/terrain.pack")
-set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/biomes/default-sites.csv")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/terrain/terrain.pack")
+    set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/terrain/terrain.pack")
+    set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/biomes/default-sites.csv")
+else()
+    message(STATUS "Game/assets is absent; fits.exe will build without the gitignored runtime pack")
+endif()
 
 foreach(shader planet.vert planet.frag planet-detailed.frag planet-diag.frag planet-orbit.frag companion.frag rock.vert rock.frag water.vert water.frag foliage.vert foliage.frag foliage-shadow.frag grass.vert grass.frag sky.vert sky.frag character.vert character.frag post.vert post.frag loglum.frag campfire.vert campfire.frag flame.vert flame.frag ui.vert ui.frag hiz.comp)
     set(output "${CMAKE_BINARY_DIR}/bin/shaders/${shader}.spv")
@@ -243,6 +247,7 @@ endforeach()
 add_custom_target(fits_shaders DEPENDS ${SHADER_OUTPUTS})
 add_dependencies(fits fits_shaders)
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/terrain/terrain.pack")
 add_custom_command(TARGET fits POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/biomes/default-sites.csv"
@@ -361,6 +366,7 @@ add_custom_command(TARGET fits POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/models/characters/Mannequin.fbx"
         "$<TARGET_FILE_DIR:fits>/assets/models/characters/Mannequin.fbx"
     COMMENT "Copy runtime assets beside fits.exe")
+endif()
 
 include(CTest)
 add_executable(fits_bake_terrain EXCLUDE_FROM_ALL tools/bake-terrain/bake_terrain_pack.cpp)
