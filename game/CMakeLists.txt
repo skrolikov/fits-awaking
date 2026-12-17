@@ -119,6 +119,30 @@ foreach(shader planet.vert planet.frag planet-detailed.frag planet-diag.frag pla
         VERBATIM)
     list(APPEND SHADER_OUTPUTS "${output}")
 endforeach()
+# Material LOD tiers: 0=Low, 1=Medium, 2=High. Tier 3 (Ultra) is the base
+# planet-detailed.frag.spv above (FITS_MAT_TIER defaults to 3). Same shared
+# source, so tiers never drift; only the compile-time DCE differs.
+foreach(matTier 0 1 2)
+    set(tierOutput "${CMAKE_BINARY_DIR}/bin/shaders/planet-detailed-tier${matTier}.spv")
+    add_custom_command(OUTPUT "${tierOutput}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/bin/shaders"
+        COMMAND "${GLSLC}" --target-env=vulkan1.3 -O -DFITS_MAT_TIER=${matTier} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed.frag" -o "${tierOutput}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed.frag"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/noise.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/clouds.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/shadows.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-sampling.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/biome-materials.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/triplanar-materials.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/snow.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/camera-bodies.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-geometry.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/material-selection.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-composition.glsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/planet-detailed/surface-lighting.glsl"
+        VERBATIM)
+    list(APPEND SHADER_OUTPUTS "${tierOutput}")
+endforeach()
 foreach(diagStep 1 2 3 4 5)
     set(diagOutput "${CMAKE_BINARY_DIR}/bin/shaders/planet-diag2-step${diagStep}.spv")
     add_custom_command(OUTPUT "${diagOutput}"

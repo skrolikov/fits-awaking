@@ -7,7 +7,7 @@
 
 namespace fits {
 
-enum class GraphicsTier : std::uint8_t { Low, Medium, High };
+enum class GraphicsTier : std::uint8_t { Low, Medium, High, Ultra };
 
 struct GraphicsSettings {
     GraphicsTier textures = GraphicsTier::High;
@@ -17,7 +17,7 @@ struct GraphicsSettings {
     GraphicsTier fog = GraphicsTier::High;
     GraphicsTier terrain = GraphicsTier::High;
     GraphicsTier water = GraphicsTier::High;
-    GraphicsTier materials = GraphicsTier::High;
+    GraphicsTier materials = GraphicsTier::Medium;
 
     void setAll(GraphicsTier tier) {
         textures = shadows = vegetation = clouds = fog = terrain = water = materials = tier;
@@ -25,7 +25,7 @@ struct GraphicsSettings {
 
     bool uniform() const {
         const auto tier = textures;
-        return shadows == tier && vegetation == tier && clouds == tier && fog == tier && terrain == tier && water == tier && materials == tier;
+        return shadows == tier && vegetation == tier && clouds == tier && fog == tier && terrain == tier && water == tier;
     }
 
     float materialQuality() const {

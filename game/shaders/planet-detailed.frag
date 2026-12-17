@@ -19,6 +19,13 @@
 
 layout(early_fragment_tests) in;
 
+// Material LOD tier (0=Low, 1=Medium, 2=High, 3=Ultra). Compile-time: the
+// expensive triplanar / macro-rock / forest / wave paths are DCE'd per tier.
+// Default 3 = full quality (current behavior); the renderer selects the tier.
+#ifndef FITS_MAT_TIER
+#define FITS_MAT_TIER 3
+#endif
+
 layout(location = 0) in vec3 worldNormal;
 layout(location = 1) in float terrainHeight;
 layout(location = 2) in vec3 relativePosition;

@@ -57,14 +57,22 @@
     if (interior >= 1.0 && stage <= 4) {
         float rockLayer, secondaryLayer, share;
         resolveBedrock(rockLayer, secondaryLayer, share);
+        SurfaceSample stone;
+        stone.albedo = vec3(0.24, 0.22, 0.20); stone.roughness = 1.0;
+        stone.normalXY = vec2(0); stone.normalLocal = vec3(0); stone.height = 0.5; stone.ao = 1.0;
+#if FITS_MAT_TIER >= 3
         vec3 localNormal = vec3(dot(geomN, refEast), dot(geomN, refUp), dot(geomN, refNorth));
-        SurfaceSample stone = sampleTriplanarMaterial(localPos, localNormal, rockLayer, 0.0, localDerivativeX, localDerivativeY);
+        stone = sampleTriplanarMaterial(localPos, localNormal, rockLayer, 0.0, localDerivativeX, localDerivativeY);
         if (share < 0.985 && abs(rockLayer - secondaryLayer) > 0.5)
             stone = mixSurfaceShare(stone, sampleTriplanarMaterial(localPos, localNormal, secondaryLayer, 0.0, localDerivativeX, localDerivativeY), share);
         vec3 geologicalPosition = materialPosition(radial);
         RockStructure structure = rockStructure(geologicalPosition.x, geologicalPosition.y, geologicalPosition.z, terrainHeight,
             bedrockWeights.y, dot(bedrockWeights, vec4(0.95, 0.45, 0.80, 0.60)), sceneUBO.material.y);
-        vec3 albedo = stone.albedo * (1.0 - structure.joint * 0.035);
+        stone.albedo *= (1.0 - structure.joint * 0.035);
+#else
+        stone = mixSurfaceShare(sampleBiomePlanar(horizonUV, rockLayer, secondaryLayer), stone, share);
+#endif
+        vec3 albedo = stone.albedo;
         if (biomeHollow > 0.01) albedo *= mix(1.0, 0.78, biomeHollow);
         float detail = 1.0 - smoothstep(450.0, 1800.0, distanceToCamera);
         float ao = mix(1.0, clamp(stone.ao, 0.3, 1.0), detail);

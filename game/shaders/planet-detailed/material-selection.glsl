@@ -49,16 +49,35 @@
     rock.normalXY = vec2(0); rock.normalLocal = vec3(0);
     bool detailedMaterials = sceneUBO.material.x >= 0.5;
     if (detailedMaterials && !buriedRock && !snowOccludes) {
+#if FITS_MAT_TIER >= 3
         rock = sampleTriplanarMaterial(localPos, localN, rockL, 0.0, localDerivativeX, localDerivativeY);
         if (rockShare < 0.985 && abs(rockL - rockB) > 0.5)
             rock = mixSurfaceShare(rock, sampleTriplanarMaterial(localPos, localN, rockB, 0.0, localDerivativeX, localDerivativeY), rockShare);
         rock.albedo *= 1.0 - structure.joint * 0.035;
         rock.roughness = min(1.0, rock.roughness + structure.joint * 0.03);
+#elif FITS_MAT_TIER == 2
+        rock = sampleTriplanarMaterial(localPos, localN, rockL, 0.0, localDerivativeX, localDerivativeY);
+        rock.albedo *= 1.0 - structure.joint * 0.035;
+        rock.roughness = min(1.0, rock.roughness + structure.joint * 0.03);
+#elif FITS_MAT_TIER == 1
+        rock = mixSurfaceShare(sampleBiomePlanar(horizonUV, rockL, rockB), rock, rockShare);
+#else
+        rock = sampleBiomePlanar(horizonUV, rockL, rockL);
+#endif
     }
     SurfaceSample ground = rock;
+#if FITS_MAT_TIER >= 3
     if (detailedMaterials && soilDepth > 0.0 && !snowOccludes && interior < 0.999 && !surfaceRock)
         ground = sampleSlopeMaterial(horizonUV, localPos, localN, materialSlope,
             soilL, soilB, localDerivativeX, localDerivativeY);
+#else
+    if (detailedMaterials && soilDepth > 0.0 && !snowOccludes && interior < 0.999 && !surfaceRock) {
+        ground = sampleBiomePlanar(horizonUV, soilL, soilB);
+#if FITS_MAT_TIER == 0
+        ground = mixSurfaceShare(sampleBiomePlanar(horizonUV, soilL, soilL), ground, 0.5);
+#endif
+    }
+#endif
     SurfaceCoverInput coverInput;
     coverInput.slope = materialSlope;
     coverInput.moisture = moisture;
@@ -89,6 +108,7 @@
         return;
     }
 
+#if FITS_MAT_TIER >= 3
     if (!detailedMaterials) {
         if (covers.rock > 0.001) {
             rock = sampleTriplanarMaterial(localPos, localN, rockL, 0.0, localDerivativeX, localDerivativeY);
@@ -101,8 +121,10 @@
             ground = sampleSlopeMaterial(horizonUV, localPos, localN, materialSlope,
                 soilL, soilB, localDerivativeX, localDerivativeY);
     }
+#endif
 
     vec3 mesoNormal = vec3(0);
+#if FITS_MAT_TIER >= 3
     float macroRockWeight = (sceneUBO.material.x < 0.5 ? 0.0 : 0.35) * (1.0 - smoothstep(0.0, 0.5, interior));
     if (covers.rock > 0.01 && macroRockWeight > 0.001) {
         SurfaceSample macroRock = sampleTriplanarMaterial(localPos, localN, rockL, 1.0 / (materialMetrics(rockL).x * 12.0), localDerivativeX, localDerivativeY);
@@ -115,3 +137,4 @@
         rock.albedo = mix(rock.albedo, macroRock.albedo, macroRockWeight);
         mesoNormal = macroRock.normalLocal * 0.75 * covers.rock;
     }
+#endif

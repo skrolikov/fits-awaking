@@ -122,6 +122,14 @@ namespace fits
         bool pbrTerrain() const { return pbrTerrainEnabled_ && !detailedPipelineFailed_; }
         void setPbrTerrainRadius(double meters) { if (meters > 0.0) pbrTerrainRadius_ = meters; }
         double pbrTerrainRadius() const { return pbrTerrainRadius_; }
+        const char* detailedFragmentName() const {
+            switch (graphics_.materials) {
+            case GraphicsTier::Low: return "planet-detailed-tier0.spv";
+            case GraphicsTier::Medium: return "planet-detailed-tier1.spv";
+            case GraphicsTier::High: return "planet-detailed-tier2.spv";
+            default: return "planet-detailed.frag.spv";
+            }
+        }
         void advanceUniverse(double seconds)
         {
             if (!(seconds > 0.0) || !std::isfinite(seconds))
