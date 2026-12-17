@@ -2,6 +2,7 @@
 
 #include <volk.h>
 #include <vk_mem_alloc.h>
+#include "render/TerrainSnapshotPolicy.h"
 #include "world/Atmosphere.h"
 #include "world/Camera.h"
 #include "world/Celestial.h"
@@ -17,6 +18,7 @@
 #include <array>
 #include <future>
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -110,6 +112,30 @@ namespace fits
         bool draw(const Camera &camera, const PlanetConfig &config, const std::filesystem::path &capture = {});
         void queueTerrain(std::shared_ptr<const TerrainSnapshot> terrain);
         const TerrainGpuStats &terrainStats() const { return terrainStats_; }
+        // CPU-only predicate (no GPU). Exposed so tests can verify the exact
+        // acceptance rules of queueTerrain without running a renderer.
+        TerrainAcceptance terrainAcceptance(const TerrainSnapshot *incoming) const {
+            if (!incoming) return { false, "null snapshot" };
+            return acceptSnapshot(incoming->revision, terrainStats_.revision,
+                pendingTerrain_ ? pendingTerrain_->revision : 0, pendingTerrain_ != nullptr,
+                queuedTerrain_ ? queuedTerrain_->revision : 0, queuedTerrain_ != nullptr);
+        }
+        struct TerrainDiagnosticState
+        {
+            std::uint64_t statsRevision = 0;
+            std::size_t activeChunks = 0;
+            std::size_t residentChunks = 0;
+            bool hasPending = false;
+            std::uint64_t pendingRevision = 0;
+            std::size_t pendingChunks = 0;
+            bool hasQueued = false;
+            std::uint64_t queuedRevision = 0;
+            std::size_t queuedChunks = 0;
+            std::size_t uploadBudget = 0;
+            bool pbrOn = false;
+            bool detailedPipelineSet = false;
+        };
+        TerrainDiagnosticState terrainDiagnosticState(std::size_t uploadBudget = 16) const;
         const FoliageGpuStats &foliageStats() const { return foliageStats_; }
         const RockField *rockField() const { return rocks_.get(); }
         bool wireframeSupported() const { return wireframeSupported_; }

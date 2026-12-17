@@ -18,10 +18,33 @@ using render_detail::check;
 using render_detail::ShaderModule;
 
 void VulkanRenderer::queueTerrain(std::shared_ptr<const TerrainSnapshot> terrain) {
-    if (!terrain || terrain->revision <= terrainStats_.revision ||
-        (pendingTerrain_ && terrain->revision <= pendingTerrain_->revision) ||
-        (queuedTerrain_ && terrain->revision <= queuedTerrain_->revision)) return;
+    const TerrainAcceptance a = terrainAcceptance(terrain.get());
+    if (!a.accepted) {
+        spdlog::warn("queueTerrain REJECTED: {} | incoming chunks={} | pending={} queued={} | stats rev={} active={} resident={}",
+            a.reason, terrain ? terrain->chunks.size() : 0,
+            pendingTerrain_ ? "yes" : "no", queuedTerrain_ ? "yes" : "no",
+            terrainStats_.revision, terrainStats_.activeChunks, terrainStats_.residentChunks);
+        return;
+    }
+    spdlog::info("queueTerrain ACCEPTED: snapshot rev={} chunks={} (stats rev={} active={} resident={})",
+        terrain->revision, terrain->chunks.size(),
+        terrainStats_.revision, terrainStats_.activeChunks, terrainStats_.residentChunks);
     queuedTerrain_ = std::move(terrain);
+}
+
+VulkanRenderer::TerrainDiagnosticState VulkanRenderer::terrainDiagnosticState(std::size_t uploadBudget) const {
+    TerrainDiagnosticState s;
+    s.statsRevision = terrainStats_.revision;
+    s.activeChunks = terrainStats_.activeChunks;
+    s.residentChunks = terrainStats_.residentChunks;
+    s.hasPending = pendingTerrain_ != nullptr;
+    if (pendingTerrain_) { s.pendingRevision = pendingTerrain_->revision; s.pendingChunks = pendingTerrain_->chunks.size(); }
+    s.hasQueued = queuedTerrain_ != nullptr;
+    if (queuedTerrain_) { s.queuedRevision = queuedTerrain_->revision; s.queuedChunks = queuedTerrain_->chunks.size(); }
+    s.uploadBudget = uploadBudget;
+    s.pbrOn = pbrTerrain();
+    s.detailedPipelineSet = detailedPipeline_ != VK_NULL_HANDLE;
+    return s;
 }
 
 void VulkanRenderer::uploadTerrain(std::size_t budget) {
@@ -30,15 +53,28 @@ void VulkanRenderer::uploadTerrain(std::size_t budget) {
     if (!pendingTerrain_ && queuedTerrain_) {
         pendingTerrain_ = std::exchange(queuedTerrain_, {});
         uploadCursor_ = 0;
+        spdlog::info("uploadTerrain: promoted queued rev={} chunks={} -> pending (budget={})",
+            pendingTerrain_->revision, pendingTerrain_->chunks.size(), budget);
     }
-    if (!pendingTerrain_) return;
+    if (!pendingTerrain_) {
+        spdlog::info("uploadTerrain: nothing pending (queued={}) -> no-op | stats rev={} active={} resident={}",
+            queuedTerrain_ ? "yes" : "no", terrainStats_.revision, terrainStats_.activeChunks, terrainStats_.residentChunks);
+        return;
+    }
     while (uploadCursor_ < pendingTerrain_->chunks.size()) {
         const auto& source = *pendingTerrain_->chunks[uploadCursor_];
         if (!terrainChunks_.contains(source.key)) {
-            if (terrainStats_.uploadedThisFrame >= budget) break;
+            if (terrainStats_.uploadedThisFrame >= budget) {
+                spdlog::warn("uploadTerrain BREAK: uploadedThisFrame={} >= budget={} at chunk {}/{}",
+                    terrainStats_.uploadedThisFrame, budget, uploadCursor_, pendingTerrain_->chunks.size());
+                break;
+            }
             const auto vertexBytes = source.vertices.size() * sizeof(TerrainVertex);
             const auto indexBytes = source.indices.size() * sizeof(std::uint32_t);
-            if (terrainStats_.uploadedThisFrame > 0 && terrainStats_.uploadedBytesThisFrame + vertexBytes + indexBytes > 2 * 1024 * 1024) break;
+            if (terrainStats_.uploadedThisFrame > 0 && terrainStats_.uploadedBytesThisFrame + vertexBytes + indexBytes > 2 * 1024 * 1024) {
+                spdlog::warn("uploadTerrain BREAK: 2MiB byte budget at chunk {}/{}", uploadCursor_, pendingTerrain_->chunks.size());
+                break;
+            }
             auto& chunk = terrainChunks_.try_emplace(source.key).first->second;
             chunk.vertices = createBuffer(vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             chunk.indices = createBuffer(indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);

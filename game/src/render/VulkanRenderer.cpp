@@ -648,6 +648,30 @@ namespace fits
                 pipeline_ ? "set" : "null", detailedPipeline_ ? "set" : "null",
                 orbitPipeline_ ? "set" : "null", pbrTerrain());
         }
+        // Forced log flush to disk before any GPU submit (per test protocol), so a
+        // crash can never lose the diagnostic frame that preceded it.
+        spdlog::apply_all([](std::shared_ptr<spdlog::logger> l) { if (l) l->flush(); });
+        // Hard pre-submit gate: if the run demands strict isolation, refuse to send
+        // commands to the GPU unless the frame matches exactly one cave volume chunk
+        // with exactly one detailed draw. Stops BEFORE vkQueueSubmit on mismatch.
+        if (const char* gate = std::getenv("FITS_PRE_SUBMIT_GATE"))
+        {
+            if (*gate != '0' && *gate != '\0')
+            {
+                const auto& g = terrainStats_;
+                const bool oneChunk = g.activeChunks == 1 && g.volumeChunks == 1;
+                const bool oneDetailedDraw = g.detailedDraws == 1;
+                const bool detailedBound = detailedPipeline_ != VK_NULL_HANDLE && pbrTerrain();
+                const bool ok = oneChunk && oneDetailedDraw && detailedBound;
+                spdlog::info("PRE-SUBMIT GATE: chunks={} volume={} detailedDraws={} detailedPipeline={} tris={} -> {}",
+                    g.activeChunks, g.volumeChunks, g.detailedDraws, detailedPipeline_ ? "set" : "null",
+                    g.triangles, ok ? "ALLOW" : "ABORT (before GPU)");
+                if (!ok)
+                    throw std::runtime_error("PRE-SUBMIT GATE aborted before vkQueueSubmit: expected exactly "
+                        "1 cave chunk / 1 detailed draw, got " + std::to_string(g.activeChunks) + " chunks, " +
+                        std::to_string(g.detailedDraws) + " detailed draws");
+            }
+        }
         cpuTimings_.prepareMs = double(SDL_GetPerformanceCounter() - cpuAfterFence) * cpuScale - cpuTimings_.acquireMs;
         const VkResult submitResult = vkQueueSubmit2(queue_, 1, &submit, frameFence_);
         if (submitResult == VK_ERROR_DEVICE_LOST) {
