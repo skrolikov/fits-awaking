@@ -104,6 +104,7 @@ void VulkanRenderer::createPipeline(bool foliage, bool softCompanion, bool rocks
         : detailed ? (const char*)(std::getenv("FITS_PBR_FRAG") ? std::getenv("FITS_PBR_FRAG")
             : detailedFragmentName())
         : orbit ? "planet-orbit.frag.spv" : "planet.frag.spv";
+    spdlog::info("Pipeline fragment SPIR-V: {} (detailed={})", fragmentName, detailed ? "true" : "false");
     const ShaderModule fragment(device_, shaderPath / fragmentName);
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     for (auto& stage : stages) { stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stage.pName = "main"; }

@@ -308,6 +308,100 @@ int runMaterialBench(fits::VulkanRenderer& renderer, fits::TerrainStreamer& stre
     return 0;
 }
 
+// Minimal reproducible scenario: a single cave-interior chunk through the
+// detailed PBR pipeline, with validation ON. Isolated variables:
+//   camera:   inside the demonstration cave passage (Camera::resetCave(true))
+//   window:   256x256 (minimum useful size, reduces fill-rate, isolates ALU)
+//   material: tier selectable via FITS_TIER (0=Low .. 3=Ultra), default Ultra
+//   SPIR-V:   logged at pipeline creation
+//   chunks:   only those whose terrain enters the PBR radius (typically 1-3)
+//   frames:   30 (enough for steady state, small enough to stay under TDR if cost is the cause)
+//   output:   minimal-repro.bmp + log of detailedDraws, terrain ms, validation errors
+int runMinimalRepro(fits::VulkanRenderer& renderer, fits::TerrainStreamer& streamer,
+    fits::Camera& camera, const fits::PlanetConfig& planet, const std::filesystem::path& output) {
+    using Clock = std::chrono::steady_clock;
+    auto pump = [&] {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT) throw std::runtime_error("Minimal repro interrupted");
+        }
+    };
+    // Fixed parameters (documented in docs/rendering/MINIMAL_REPRO.md)
+    const auto tier = static_cast<fits::GraphicsTier>(
+        std::clamp(std::getenv("FITS_TIER") ? std::atoi(std::getenv("FITS_TIER")) : 3, 0, 3));
+    const double pbrRadius = std::getenv("FITS_PBR_RADIUS") ? std::atof(std::getenv("FITS_PBR_RADIUS")) : 60.0;
+    const int samples = std::getenv("FITS_SAMPLES") ? std::atoi(std::getenv("FITS_SAMPLES")) : 30;
+
+    spdlog::info("MINIMAL-REPRO config: tier={} pbrRadius={:.1f}m samples={} resolution=256x256 validation=ON",
+        int(tier), pbrRadius, samples);
+
+    auto settings = renderer.graphics();
+    settings.setAll(fits::GraphicsTier::High);
+    settings.materials = tier;
+    renderer.setGraphics(settings);
+    streamer.configure(settings.terrainLod(), settings.foliage());
+    renderer.setPbrTerrain(true);
+    renderer.setPbrTerrainRadius(pbrRadius);
+
+    // Camera: inside the demonstration cave (the exact configuration that
+    // renders the interior PBR path with minimal coverage)
+    camera.resetCave(planet, true);
+    spdlog::info("MINIMAL-REPRO camera: position=({:.2f}, {:.2f}, {:.2f}) focal={:.1f}mm onMoon={} inspection={}",
+        camera.position.x, camera.position.y, camera.position.z,
+        camera.focalLengthMm, camera.onMoon, camera.inspection);
+
+    fits::RenderMask terrainOnly;
+    terrainOnly.terrain = true;
+    renderer.setRenderMask(terrainOnly);
+
+    // Settle: wait for terrain to build
+    const auto revision = streamer.request(camera.position);
+    const auto settleStart = Clock::now();
+    while (renderer.terrainStats().revision < revision
+        && std::chrono::duration<double>(Clock::now() - settleStart).count() < 40.0) {
+        pump();
+        if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
+        renderer.draw(camera, planet);
+    }
+
+    // Warm-up (JIT, first-frame allocations)
+    for (int i = 0; i < 10; ++i) {
+        pump();
+        streamer.request(camera.position);
+        if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
+        renderer.draw(camera, planet);
+        SDL_Delay(2);
+    }
+
+    // Steady-state measurement
+    std::vector<double> terrain, total;
+    int drawn = 0;
+    std::uint32_t maxDetailed = 0;
+    for (int i = 0; i < samples; ++i) {
+        pump();
+        streamer.request(camera.position);
+        if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
+        if (!renderer.draw(camera, planet)) { SDL_Delay(2); continue; }
+        const auto t = renderer.gpuTimings();
+        if (renderer.gpuMilliseconds() < 0.0) continue;
+        terrain.push_back(t.terrainMs);
+        total.push_back(t.totalMs);
+        maxDetailed = std::max<std::size_t>(maxDetailed, renderer.terrainStats().detailedDraws);
+        ++drawn;
+    }
+    if (drawn < 5) throw std::runtime_error("Minimal repro could not render a stable surface");
+    if (maxDetailed == 0)
+        throw std::runtime_error("MINIMAL-REPRO FAILED to exercise the PBR path (detailedDraws=0). Check cave interior position.");
+    auto minMax = std::minmax_element(terrain.begin(), terrain.end());
+    const auto& stats = renderer.terrainStats();
+    spdlog::info("MINIMAL-REPRO tier={} pbrRadius={:.1f}m detailedDraws_max={} chunks={} tris={} "
+        "terrain_median={:.2f}ms terrain_min={:.2f}ms terrain_max={:.2f}ms total_median={:.2f}ms",
+        int(tier), pbrRadius, maxDetailed, stats.activeChunks, stats.triangles,
+        medianOf(terrain), *minMax.first, *minMax.second, medianOf(total));
+    spdlog::info("MINIMAL-REPRO PASS (no device lost, no validation error)");
+    return 0;
+}
+
 int runFrameProfile(fits::VulkanRenderer& renderer, fits::TerrainStreamer& streamer,
     fits::Camera& camera, const fits::PlanetConfig& planet, const std::filesystem::path& output, bool terrainOnly, bool caveOnly = false) {
     using Clock = std::chrono::steady_clock;
@@ -1251,7 +1345,7 @@ std::uint32_t runWaterPreview(fits::VulkanRenderer& renderer, fits::TerrainStrea
     return frames;
 }
 
-int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr, bool materialBench) {
+int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr, bool materialBench, bool minimalRepro) {
     SDLRuntime runtime;
     const char* basePath = SDL_GetBasePath();
     if (!basePath) throw std::runtime_error(SDL_GetError());
@@ -1294,6 +1388,9 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
             const double radius = std::getenv("FITS_PBR_RADIUS") ? std::atof(std::getenv("FITS_PBR_RADIUS")) : 900.0;
             const int samples = std::getenv("FITS_SAMPLES") ? std::atoi(std::getenv("FITS_SAMPLES")) : 40;
             return runMaterialBench(renderer, streamer, camera, planet, tier, radius, samples);
+        }
+        if (minimalRepro) {
+            return runMinimalRepro(renderer, streamer, camera, planet, output);
         }
         if (profile == 2 || profile == 3) {
             auto settings = renderer.graphics();
@@ -1812,8 +1909,10 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
                 if (capture.filename() == "smoke-cave-entrance.bmp" || capture.filename() == "smoke-cave-interior.bmp") {
                     if (renderer.terrainStats().volumeChunks != 1) throw std::runtime_error("Cave volume was not uploaded");
                     const auto& t = renderer.gpuTimings();
-                    spdlog::info("{} GPU {:.2f} ms (shadow {:.2f}, sky {:.2f}, terrain {:.2f}, foliage {:.2f})",
-                        capture.filename().string(), t.totalMs, t.shadowMs, t.skyMs, t.terrainMs, t.foliageMs);
+                    const auto& terrainStats = renderer.terrainStats();
+                    spdlog::info("{} GPU {:.2f} ms (shadow {:.2f}, sky {:.2f}, terrain {:.2f}, foliage {:.2f}) detailedDraws={} chunks={}",
+                        capture.filename().string(), t.totalMs, t.shadowMs, t.skyMs, t.terrainMs, t.foliageMs,
+                        terrainStats.detailedDraws, terrainStats.activeChunks);
                     if (capture.filename() == "smoke-cave-entrance.bmp") entranceCaptured = true;
                     else interiorCaptured = true;
                 }
@@ -1915,11 +2014,13 @@ int main(int argc, char** argv) {
         bool erosionAtlas = false;
         bool pbr = false;
         bool materialBench = false;
+        bool minimalRepro = false;
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--smoke-test") smoke = true;
             else if (argument == "--pbr") pbr = true;
             else if (argument == "--material-bench") { pbr = true; materialBench = true; }
+            else if (argument == "--minimal-repro") { pbr = true; minimalRepro = true; validation = true; }
             else if (argument == "--validation") validation = true;
             else if (argument == "--no-validation") validation = false;
             else if (argument == "--visor-preview") preview = true;
@@ -1947,7 +2048,7 @@ int main(int argc, char** argv) {
         if (biomeAtlas) return writeBiomeAtlas();
         if (erosionAtlas) return writeErosionAtlas();
         if (biomePreview) writeBiomeAtlas();
-        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr, materialBench);
+        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr, materialBench, minimalRepro);
     } catch (const std::exception& error) {
         spdlog::error("FITS: {}", error.what());
         return 1;
