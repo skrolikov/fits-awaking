@@ -297,7 +297,7 @@ namespace fits
             updateHydrology(camera, config);
         const bool waterSheet = mask_.water && hydroReady_ && camera.altitude(config) < 6000.0;
         ubo.hydro = waterSheet ? glm::vec4(hydroCenter_, float(hydrology_.cellMeters()), float(hydrology_.size())) : glm::vec4(0.0f);
-        ubo.material = glm::vec4(static_cast<float>(graphics_.textures), float(subsystemSeed(config.seed, WorldSubsystem::Rocks) & 1023u) * 0.017f,
+        ubo.material = glm::vec4(graphics_.materialQuality(), float(subsystemSeed(config.seed, WorldSubsystem::Rocks) & 1023u) * 0.017f,
                                  float(config.seed & 65535u), float(config.seed >> 16));
         std::memcpy(sceneUniforms_.mapped, &ubo, sizeof(ubo));
         check(vmaFlushAllocation(allocator_, sceneUniforms_.allocation, 0, sizeof(ubo)), "Flush scene lighting UBO");

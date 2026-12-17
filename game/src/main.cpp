@@ -15,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -232,6 +233,68 @@ double medianOf(std::vector<double> values) {
     if (values.empty()) return -1.0;
     std::sort(values.begin(), values.end());
     return values[values.size() / 2];
+}
+
+int runMaterialBench(fits::VulkanRenderer& renderer, fits::TerrainStreamer& streamer,
+    fits::Camera& camera, const fits::PlanetConfig& planet, fits::GraphicsTier tier, double pbrRadius, int samples) {
+    using Clock = std::chrono::steady_clock;
+    auto pump = [&] {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_EVENT_QUIT) throw std::runtime_error("Material bench interrupted by closing the window");
+            if (event.type == SDL_EVENT_WINDOW_MINIMIZED) {
+                if (auto* window = SDL_GetWindowFromID(event.window.windowID)) SDL_RestoreWindow(window);
+            }
+            if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESTORED)
+                renderer.requestResize();
+        }
+    };
+    auto settings = renderer.graphics();
+    settings.setAll(fits::GraphicsTier::High);
+    settings.materials = tier;
+    renderer.setGraphics(settings);
+    streamer.configure(settings.terrainLod(), settings.foliage());
+    renderer.setPbrTerrain(true);
+    renderer.setPbrTerrainRadius(pbrRadius);
+    const auto radial = glm::normalize(camera.position);
+    camera.position = fits::surfacePosition(radial, planet) + radial * 300.0;
+    camera.focalLengthMm = 32.0;
+    glm::dquat horizon = camera.orientation;
+    camera.orientation = glm::normalize(horizon * glm::angleAxis(-0.35, glm::dvec3(1.0, 0.0, 0.0)));
+    fits::RenderMask terrainOnly;
+    terrainOnly.terrain = true;
+    renderer.setRenderMask(terrainOnly);
+    const auto revision = streamer.request(camera.position);
+    const auto settleStart = Clock::now();
+    while (renderer.terrainStats().revision < revision
+        && std::chrono::duration<double>(Clock::now() - settleStart).count() < 40.0) {
+        pump();
+        if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
+        renderer.draw(camera, planet);
+    }
+    auto frame = [&] {
+        pump();
+        streamer.request(camera.position);
+        if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
+        return renderer.draw(camera, planet);
+    };
+    for (int i = 0; i < 10; ++i)
+        if (!frame()) SDL_Delay(2);
+    std::vector<double> terrain, total;
+    int drawn = 0;
+    for (int i = 0; i < samples; ++i) {
+        if (!frame()) { SDL_Delay(2); continue; }
+        const auto t = renderer.gpuTimings();
+        if (renderer.gpuMilliseconds() < 0.0) continue;
+        terrain.push_back(t.terrainMs);
+        total.push_back(t.totalMs);
+        ++drawn;
+    }
+    if (drawn < 5) throw std::runtime_error("Material bench could not render a stable surface");
+    spdlog::info("MATERIAL-BENCH PASS tier={} pbrRadius={:.0f}m drawn={} terrain_median={:.2f} ms total_median={:.2f} ms chunks={} tris={}",
+        int(tier), pbrRadius, drawn, medianOf(terrain), medianOf(total),
+        renderer.terrainStats().activeChunks, renderer.terrainStats().triangles);
+    return 0;
 }
 
 int runFrameProfile(fits::VulkanRenderer& renderer, fits::TerrainStreamer& streamer,
@@ -1177,7 +1240,7 @@ std::uint32_t runWaterPreview(fits::VulkanRenderer& renderer, fits::TerrainStrea
     return frames;
 }
 
-int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr) {
+int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly, bool waterPreview, bool watershedPreview, bool surfacePreview, bool referencePreview, bool reliefPreview, bool planetViewDiagnostics, bool biomePreview, bool forestPreview, bool pbr, bool materialBench) {
     SDLRuntime runtime;
     const char* basePath = SDL_GetBasePath();
     if (!basePath) throw std::runtime_error(SDL_GetError());
@@ -1214,6 +1277,13 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
         fits::TerrainStreamer streamer(planet, lod, initial);
         const int initialLod = initial->maxLevel;
         initial.reset();
+        if (materialBench) {
+            const fits::GraphicsTier tier = static_cast<fits::GraphicsTier>(
+                std::clamp(std::getenv("FITS_TIER") ? std::atoi(std::getenv("FITS_TIER")) : 2, 0, 2));
+            const double radius = std::getenv("FITS_PBR_RADIUS") ? std::atof(std::getenv("FITS_PBR_RADIUS")) : 900.0;
+            const int samples = std::getenv("FITS_SAMPLES") ? std::atoi(std::getenv("FITS_SAMPLES")) : 40;
+            return runMaterialBench(renderer, streamer, camera, planet, tier, radius, samples);
+        }
         if (profile == 2 || profile == 3) {
             auto settings = renderer.graphics();
             settings.setAll(profile == 3 ? fits::GraphicsTier::Medium : fits::GraphicsTier::Low);
@@ -1833,10 +1903,12 @@ int main(int argc, char** argv) {
         bool forestPreview = false;
         bool erosionAtlas = false;
         bool pbr = false;
+        bool materialBench = false;
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
             if (argument == "--smoke-test") smoke = true;
             else if (argument == "--pbr") pbr = true;
+            else if (argument == "--material-bench") { pbr = true; materialBench = true; }
             else if (argument == "--validation") validation = true;
             else if (argument == "--no-validation") validation = false;
             else if (argument == "--visor-preview") preview = true;
@@ -1864,7 +1936,7 @@ int main(int argc, char** argv) {
         if (biomeAtlas) return writeBiomeAtlas();
         if (erosionAtlas) return writeErosionAtlas();
         if (biomePreview) writeBiomeAtlas();
-        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr);
+        return run(smoke, smoke || validation, preview, profile, terrainOnly, waterPreview, watershedPreview, surfacePreview, referencePreview, reliefPreview, planetViewDiagnostics, biomePreview, forestPreview, pbr, materialBench);
     } catch (const std::exception& error) {
         spdlog::error("FITS: {}", error.what());
         return 1;

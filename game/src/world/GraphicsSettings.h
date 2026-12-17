@@ -17,14 +17,19 @@ struct GraphicsSettings {
     GraphicsTier fog = GraphicsTier::High;
     GraphicsTier terrain = GraphicsTier::High;
     GraphicsTier water = GraphicsTier::High;
+    GraphicsTier materials = GraphicsTier::High;
 
     void setAll(GraphicsTier tier) {
-        textures = shadows = vegetation = clouds = fog = terrain = water = tier;
+        textures = shadows = vegetation = clouds = fog = terrain = water = materials = tier;
     }
 
     bool uniform() const {
         const auto tier = textures;
-        return shadows == tier && vegetation == tier && clouds == tier && fog == tier && terrain == tier && water == tier;
+        return shadows == tier && vegetation == tier && clouds == tier && fog == tier && terrain == tier && water == tier && materials == tier;
+    }
+
+    float materialQuality() const {
+        return float(materials);
     }
 
     bool operator==(const GraphicsSettings&) const = default;
