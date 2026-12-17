@@ -18,7 +18,7 @@ concurrency:
 env:
   VCPKG_BASELINE: 9e593bb18ea69cc5095e012465dcd675a822ed0d
   VCPKG_TAG: 2026.07.29
-  VULKAN_SDK_VERSION: 1.4.321.1
+  VULKAN_SDK_VERSION: 1.4.309.0
 
 jobs:
   build-and-test:
@@ -48,6 +48,24 @@ jobs:
           $actual = git -C .vcpkg rev-parse HEAD
           if ($actual -ne $env:VCPKG_BASELINE) { throw "vcpkg baseline mismatch: expected $env:VCPKG_BASELINE, got $actual" }
           if (!(Test-Path .vcpkg/vcpkg.exe)) { .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics }
+
+      - name: Set up MSVC developer environment (cl + ninja on PATH)
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw 'vswhere.exe not found - no Visual Studio on this runner' }
+          $vs = & $vswhere -all -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -Last 1
+          if (-not $vs) { throw 'No Visual Studio with the C++ x64 toolset was found' }
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $envLines = & cmd.exe /s /c "`"$devCmd`" -arch=x64 -host_arch=x64 >nul 2>&1 && set"
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd.bat failed with exit code $LASTEXITCODE" }
+          $count = 0
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*)$' -and $Matches[1] -notmatch '^(GITHUB_|RUNNER_)') {
+              "${Matches[1]}=${Matches[2]}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              $count++
+            }
+          }
+          "Exported $count env vars to GITHUB_ENV (cl, ninja, MSVC, Windows SDK)."
 
       - name: Configure (Debug)
         run: cmake --preset debug

@@ -82,11 +82,29 @@ jobs:
           if ($actual -ne $env:VCPKG_BASELINE) { throw "vcpkg baseline mismatch: expected $env:VCPKG_BASELINE, got $actual" }
           if (!(Test-Path .vcpkg/vcpkg.exe)) { .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics }
 
+      - name: Set up MSVC developer environment (cl + ninja on PATH)
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw 'vswhere.exe not found - no Visual Studio on this runner' }
+          $vs = & $vswhere -all -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -Last 1
+          if (-not $vs) { throw 'No Visual Studio with the C++ x64 toolset was found' }
+          $devCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $envLines = & cmd.exe /s /c "`"$devCmd`" -arch=x64 -host_arch=x64 >nul 2>&1 && set"
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd.bat failed with exit code $LASTEXITCODE" }
+          $count = 0
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*)$' -and $Matches[1] -notmatch '^(GITHUB_|RUNNER_)') {
+              "${Matches[1]}=${Matches[2]}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              $count++
+            }
+          }
+          "Exported $count env vars to GITHUB_ENV (cl, ninja, MSVC, Windows SDK)."
+
       - name: Configure (${{ steps.resolve.outputs.config }})
         run: |
-          $preset = ${{ steps.resolve.outputs.config_lower }}
+          $preset = "${{ steps.resolve.outputs.config_lower }}"
           $version = "${{ steps.resolve.outputs.version }}"
-          cmake --preset $preset -DFITS_RELEASE_VERSION="$version"
+          cmake --preset "$preset" -DFITS_RELEASE_VERSION="$version"
 
       - name: Build (${{ steps.resolve.outputs.config }})
         run: cmake --build --preset ${{ steps.resolve.outputs.config_lower }}
