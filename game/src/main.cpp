@@ -291,9 +291,16 @@ int runMaterialBench(fits::VulkanRenderer& renderer, fits::TerrainStreamer& stre
         ++drawn;
     }
     if (drawn < 5) throw std::runtime_error("Material bench could not render a stable surface");
-    spdlog::info("MATERIAL-BENCH PASS tier={} pbrRadius={:.0f}m drawn={} terrain_median={:.2f} ms total_median={:.2f} ms chunks={} tris={}",
-        int(tier), pbrRadius, drawn, medianOf(terrain), medianOf(total),
-        renderer.terrainStats().activeChunks, renderer.terrainStats().triangles);
+    auto minMax = std::minmax_element(terrain.begin(), terrain.end());
+    std::string frameDump;
+    for (size_t i = 0; i < terrain.size(); ++i) {
+        frameDump += std::to_string(int(terrain[i] * 100)) + (i + 1 < terrain.size() ? " " : "");
+    }
+    spdlog::info("MATERIAL-BENCH PASS tier={} pbrRadius={:.0f}m drawn={} terrain_median={:.2f} ms terrain_min={:.2f} terrain_max={:.2f} total_median={:.2f} ms chunks={} tris={} detailedDraws={}",
+        int(tier), pbrRadius, drawn, medianOf(terrain), *minMax.first, *minMax.second, medianOf(total),
+        renderer.terrainStats().activeChunks, renderer.terrainStats().triangles,
+        renderer.terrainStats().detailedDraws);
+    spdlog::info("MATERIAL-BENCH per-frame terrain ms (x100): {}", frameDump);
     return 0;
 }
 

@@ -414,6 +414,7 @@ namespace fits
                     if (glm::length(delta) > pbrTerrainRadius_)
                         break;
                 }
+                terrainStats_.detailedDraws = nearChunks;
                 if (nearChunks > 0)
                 {
                     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, detailedPipeline_);

@@ -9,6 +9,7 @@
 #include <utility>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <chrono>
 
 namespace fits {
@@ -100,7 +101,8 @@ void VulkanRenderer::createPipeline(bool foliage, bool softCompanion, bool rocks
     const ShaderModule vertex(device_, shaderPath / (foliage ? "foliage.vert.spv" : rocks ? "rock.vert.spv" : "planet.vert.spv"));
     const char* fragmentName = foliage ? "foliage.frag.spv" : softCompanion ? "companion.frag.spv"
         : rocks ? "rock.frag.spv"
-        : detailed ? "planet-detailed.frag.spv" : orbit ? "planet-orbit.frag.spv" : "planet.frag.spv";
+        : detailed ? (const char*)(std::getenv("FITS_PBR_FRAG") ? std::getenv("FITS_PBR_FRAG") : "planet-detailed.frag.spv")
+        : orbit ? "planet-orbit.frag.spv" : "planet.frag.spv";
     const ShaderModule fragment(device_, shaderPath / fragmentName);
     std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
     for (auto& stage : stages) { stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; stage.pName = "main"; }

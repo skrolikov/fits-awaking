@@ -44,6 +44,7 @@ namespace fits
         std::size_t uploadedThisFrame = 0;
         std::size_t uploadedBytesThisFrame = 0;
         std::size_t volumeChunks = 0;
+        std::size_t detailedDraws = 0;
         int maxLevel = 0;
         std::uint64_t revision = 0;
     };
