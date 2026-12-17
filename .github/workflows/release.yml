@@ -1,0 +1,200 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0-dev.2)'
+        required: false
+        default: '0.3.0'
+      configuration:
+        description: 'Build configuration'
+        required: false
+        default: 'Release'
+        type: choice
+        options: [Debug, Release]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VCPKG_BASELINE: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_TAG: 2026.07.29
+  VULKAN_SDK_VERSION: 1.4.309.0
+  GIT_CLIFF_VERSION: 2.8.0
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Game
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version + configuration
+        id: resolve
+        shell: pwsh
+        run: |
+          $event = "${{ github.event_name }}"
+          $tag = "${{ github.ref_name }}"
+          if ($event -eq "push" -and $tag -like "v*") {
+            $version = $tag.TrimStart('v')
+            # dev builds ship Debug; alpha/beta/rc/stable ship Release
+            if ($version -match '-dev(\.|$)') { $config = 'Debug' } else { $config = 'Release' }
+            $isReleaseTag = "true"
+          } else {
+            $version = "${{ github.event.inputs.version || '0.3.0' }}"
+            $config = "${{ github.event.inputs.configuration || 'Release' }}"
+            $isReleaseTag = "false"
+          }
+          "version=$version" | Out-File -Append $env:GITHUB_OUTPUT
+          "config=$config" | Out-File -Append $env:GITHUB_OUTPUT
+          "isReleaseTag=$isReleaseTag" | Out-File -Append $env:GITHUB_OUTPUT
+          "package_name=FITS-$version-windows-x64" | Out-File -Append $env:GITHUB_OUTPUT
+          "Resolved version=$version config=$config isReleaseTag=$isReleaseTag"
+
+      - name: Install Vulkan SDK (glslc + spirv-val, no GPU driver)
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: ${{ env.VULKAN_SDK_VERSION }}
+          cache: true
+
+      - name: Bootstrap vcpkg (pinned baseline)
+        run: |
+          if (!(Test-Path .vcpkg)) {
+            git clone --depth 1 --branch $env:VCPKG_TAG https://github.com/microsoft/vcpkg.git .vcpkg
+          }
+          $actual = git -C .vcpkg rev-parse HEAD
+          if ($actual -ne $env:VCPKG_BASELINE) { throw "vcpkg baseline mismatch: expected $env:VCPKG_BASELINE, got $actual" }
+          if (!(Test-Path .vcpkg/vcpkg.exe)) { .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics }
+
+      - name: Configure (${{ steps.resolve.outputs.config }})
+        run: |
+          $preset = ${{ steps.resolve.outputs.config.ToLower() }}
+          cmake --preset $preset -DFITS_RELEASE_VERSION=${{ steps.resolve.outputs.version }}
+
+      - name: Build (${{ steps.resolve.outputs.config }})
+        run: cmake --build --preset ${{ steps.resolve.outputs.config.ToLower() }}
+
+      - name: CPU tests (Catch2)
+        run: ctest --preset ${{ steps.resolve.outputs.config.ToLower() }} --output-on-failure | Tee-Object -FilePath ctest-report.txt
+
+      - name: Validate all SPIR-V binaries (vulkan1.3)
+        run: |
+          $bin = "out/${{ steps.resolve.outputs.config.ToLower() }}/bin/shaders"
+          $spvs = Get-ChildItem $bin -Filter *.spv
+          "Validating $($spvs.Count) SPIR-V binaries (vulkan1.3)"
+          $fail = 0
+          foreach ($s in $spvs) {
+            & "$env:VULKAN_SDK/Bin/spirv-val.exe" --target-env vulkan1.3 $s.FullName
+            if ($LASTEXITCODE -ne 0) { "FAIL: $($s.Name)"; $fail++ }
+          }
+          if ($fail -gt 0) { throw "$fail/$($spvs.Count) SPIR-V binaries failed validation" }
+          "SPIR-V validation: $($spvs.Count)/$($spvs.Count) PASS" | Out-File spirv-val-report.txt
+
+      - name: Install git-cliff
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $zip = "git-cliff-$env:GIT_CLIFF_VERSION-x86_64-pc-windows-msvc.zip"
+          $url = "https://github.com/orhun/git-cliff/releases/download/v$env:GIT_CLIFF_VERSION/$zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath .gitcliff -Force
+          Copy-Item ".gitcliff/git-cliff.exe" "git-cliff.exe" -Force
+          .\git-cliff.exe --version
+
+      - name: Generate CHANGELOG + RELEASE_NOTES
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: |
+          $event = "${{ github.event_name }}"
+          $tag = "${{ github.ref_name }}"
+          if ($event -eq "push" -and $tag -like "v*") {
+            # For a tagged release, show that tag's changes and update the full CHANGELOG.
+            & .\git-cliff.exe -c cliff.toml --latest --strip-header | Set-Content -Encoding utf8 RELEASE_NOTES.md
+            & .\git-cliff.exe -c cliff.toml --strip-header | Set-Content -Encoding utf8 CHANGELOG.md
+          } else {
+            # Manual/dispatch: show changes since the previous tag (or since the start).
+            $prev = (git describe --tags --abbrev=0 2>$null)
+            if ($prev) {
+              & .\git-cliff.exe -c cliff.toml --latest $prev --strip-header | Set-Content -Encoding utf8 RELEASE_NOTES.md
+            } else {
+              Set-Content -Encoding utf8 RELEASE_NOTES.md -Value "# Release notes`n`nNo prior tag found; this is the first release from the repository start.`n"
+            }
+            & .\git-cliff.exe -c cliff.toml --strip-header | Set-Content -Encoding utf8 CHANGELOG.md
+          }
+          "=== RELEASE_NOTES.md ==="; Get-Content RELEASE_NOTES.md
+          "=== CHANGELOG.md (head) ==="; Get-Content CHANGELOG.md -TotalCount 30
+
+      - name: Stage release package
+        shell: pwsh
+        working-directory: Game
+        run: |
+          $cfg = ${{ steps.resolve.outputs.config.ToLower() }}
+          $src = "out/$cfg/bin"
+          $stage = "out/$cfg/package"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          # Core runtime
+          Copy-Item "$src/fits.exe" "$stage/FITS.exe"
+          Copy-Item "$src/assets" "$stage/assets" -Recurse
+          Copy-Item "$src/shaders" "$stage/shaders" -Recurse
+          Copy-Item "$src/biome-sites.csv" "$stage/" -ErrorAction SilentlyContinue
+          # Metadata + docs
+          Copy-Item "$src/BUILD_INFO.json" "$stage/"
+          Copy-Item "${{ github.workspace }}\RELEASE_NOTES.md" "$stage/"
+          Copy-Item "${{ github.workspace }}\CHANGELOG.md" "$stage/"
+          # Optional third-party license collection
+          $licDir = Join-Path $stage "LICENSES"
+          if (Test-Path "${{ github.workspace }}\LICENSE") {
+            New-Item -ItemType Directory -Path $licDir | Out-Null
+            Copy-Item "${{ github.workspace }}\LICENSE" (Join-Path $licDir "LICENSE-FITS")
+          }
+          "Staged:"; Get-ChildItem $stage | Select-Object Name
+
+      - name: Create release zip
+        shell: pwsh
+        working-directory: Game
+        run: |
+          $cfg = ${{ steps.resolve.outputs.config.ToLower() }}
+          $stage = "out/$cfg/package"
+          $zip = "out/$cfg/${{ steps.resolve.outputs.package_name }}.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          "Created: $zip"
+          "{0:N1} MB" -f ((Get-Item $zip).Length / 1MB)
+
+      - name: Upload dev artifact (PDB + test reports + logs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: fits-${{ steps.resolve.outputs.version }}-symbols
+          path: |
+            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits.pdb
+            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits_tests.pdb
+            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits.ilk
+            Game/ctest-report.txt
+            Game/spirv-val-report.txt
+          retention-days: 90
+
+      - name: Publish GitHub release
+        if: steps.resolve.outputs.isReleaseTag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Game/out/${{ steps.resolve.outputs.config.ToLower() }}/${{ steps.resolve.outputs.package_name }}.zip
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: ${{ contains(steps.resolve.outputs.version, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

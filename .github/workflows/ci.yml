@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Game/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - 'Game/**'
+      - '.github/workflows/ci.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_BASELINE: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_TAG: 2026.07.29
+  VULKAN_SDK_VERSION: 1.4.309.0
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Game
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Vulkan SDK (glslc + spirv-val, no GPU driver)
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: ${{ env.VULKAN_SDK_VERSION }}
+          cache: true
+
+      - name: Bootstrap vcpkg (pinned baseline)
+        run: |
+          if (!(Test-Path .vcpkg)) {
+            git clone --depth 1 --branch $env:VCPKG_TAG https://github.com/microsoft/vcpkg.git .vcpkg
+          }
+          $actual = git -C .vcpkg rev-parse HEAD
+          if ($actual -ne $env:VCPKG_BASELINE) { throw "vcpkg baseline mismatch: expected $env:VCPKG_BASELINE, got $actual" }
+          if (!(Test-Path .vcpkg/vcpkg.exe)) { .\.vcpkg\bootstrap-vcpkg.bat -disableMetrics }
+
+      - name: Configure (Debug)
+        run: cmake --preset debug
+
+      - name: Build (Debug)
+        run: cmake --build --preset debug
+
+      - name: CPU tests (Catch2)
+        run: ctest --preset debug --output-on-failure
+
+      - name: Validate all SPIR-V binaries (vulkan1.3)
+        run: |
+          $bin = "out/debug/bin/shaders"
+          $spvs = Get-ChildItem $bin -Filter *.spv
+          "Validating $($spvs.Count) SPIR-V binaries (vulkan1.3)"
+          $fail = 0
+          foreach ($s in $spvs) {
+            & "$env:VULKAN_SDK/Bin/spirv-val.exe" --target-env vulkan1.3 $s.FullName
+            if ($LASTEXITCODE -ne 0) { "FAIL: $($s.Name)"; $fail++ }
+          }
+          if ($fail -gt 0) { throw "$fail/$($spvs.Count) SPIR-V binaries failed validation" }
+          "SPIR-V validation: $($spvs.Count)/$($spvs.Count) PASS"
+
+      - name: Verify --version banner
+        run: |
+          & .\out\debug\bin\fits.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "--version exited with $LASTEXITCODE" }
+
+      - name: Upload build info
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-info
+          path: |
+            Game/out/debug/bin/BUILD_INFO.json
+            Game/out/debug/bin/fits.exe

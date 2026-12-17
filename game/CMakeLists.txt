@@ -113,7 +113,49 @@ add_executable(fits
     src/render/VisorOverlay.cpp)
 target_link_libraries(fits PRIVATE fits_world SDL3::SDL3 volk::volk Vulkan::Headers GPUOpen::VulkanMemoryAllocator spdlog::spdlog gdi32 user32)
 target_compile_definitions(fits PRIVATE VK_NO_PROTOTYPES VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=1 SDL_MAIN_HANDLED)
+
+# Build identity baked into the executable and emitted beside it, so a crashing
+# build is identifiable months later (version, commit, config, date) without guessing.
+if(FITS_RELEASE_VERSION)
+    set(FITS_VERSION "${FITS_RELEASE_VERSION}")
+else()
+    set(FITS_VERSION "${PROJECT_VERSION}")
+endif()
+execute_process(COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE FITS_GIT_SHA ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _fits_git_rc)
+if(NOT _fits_git_rc EQUAL 0 OR FITS_GIT_SHA MATCHES "^$")
+    set(FITS_GIT_SHA "unknown")
+endif()
+execute_process(COMMAND git describe --always --dirty
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE FITS_GIT_DESCRIBE ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _fits_desc_rc)
+if(NOT _fits_desc_rc EQUAL 0 OR FITS_GIT_DESCRIBE MATCHES "^$")
+    set(FITS_GIT_DESCRIBE "${FITS_GIT_SHA}")
+endif()
+string(TIMESTAMP FITS_BUILD_DATE "%Y-%m-%d %H:%M:%S %z")
+string(TOLOWER "${CMAKE_BUILD_TYPE}" FITS_BUILD_CONFIG)
+target_compile_definitions(fits PRIVATE
+    FITS_VERSION="${FITS_VERSION}"
+    FITS_GIT_SHA="${FITS_GIT_SHA}"
+    FITS_GIT_DESCRIBE="${FITS_GIT_DESCRIBE}"
+    FITS_BUILD_DATE="${FITS_BUILD_DATE}"
+    FITS_BUILD_CONFIG="${FITS_BUILD_CONFIG}")
+
 set_target_properties(fits PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(FITS_BUILD_INFO_JSON "{\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"project\": \"FITS: Awakening\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"version\": \"${FITS_VERSION}\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"commit\": \"${FITS_GIT_SHA}\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"describe\": \"${FITS_GIT_DESCRIBE}\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"configuration\": \"${FITS_BUILD_CONFIG}\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"renderer\": \"Vulkan 1.3\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"cxx_standard\": \"23\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"built_at\": \"${FITS_BUILD_DATE}\",\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}  \"vcpkg_baseline\": \"9e593bb18ea69cc5095e012465dcd675a822ed0d\"\n")
+set(FITS_BUILD_INFO_JSON "${FITS_BUILD_INFO_JSON}}\n")
+file(WRITE "${CMAKE_BINARY_DIR}/bin/BUILD_INFO.json" "${FITS_BUILD_INFO_JSON}")
 set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/terrain/terrain.pack")
 set_property(TARGET fits APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/biomes/default-sites.csv")
 

@@ -1,0 +1,40 @@
+# git-cliff configuration for FITS: Awakening.
+# Generates Markdown from Conventional Commits between tags.
+[changelog]
+header = "# Changelog\n\nAll notable changes to FITS: Awakening are documented here.\n\n"
+body = """
+## [{{ version }}] - {{ date }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | upper_first }}
+
+{% for commit in commits %}
+- {{ commit.message | upper_first }}
+{% endfor %}
+{% endfor %}
+"""
+footer = ""
+trim = true
+sort_commits = "newest"
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+commit_preprocessors = [
+  { regexp = '^Release ', replace = '' },
+]
+commit_parsers = [
+  { message = "^feat", group = "Added" },
+  { message = "^fix", group = "Fixed" },
+  { message = "^perf", group = "Performance" },
+  { message = "^test", group = "Testing" },
+  { message = "^refactor", group = "Refactoring" },
+  { message = "^docs", group = "Documentation" },
+  { message = "^ci", group = "CI" },
+  { message = "^build", group = "Build" },
+  { message = "^revert", group = "Reverted" },
+  { message = "^chore", skip = true },
+]
+protect_breaking_commits = false
+filter_commits = false
+topo_order = false
+sort_commits = "newest"

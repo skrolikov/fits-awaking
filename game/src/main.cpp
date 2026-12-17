@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -2164,6 +2165,16 @@ int main(int argc, char** argv) {
         // Early exit paths that must not create an SDL window or a Vulkan device.
         for (int i = 1; i < argc; ++i) {
             const std::string_view argument(argv[i]);
+            if (argument == "--version") {
+                std::printf("FITS: Awakening\n");
+                std::printf("Version: %s\n", FITS_VERSION);
+                std::printf("Commit: %s\n", FITS_GIT_SHA);
+                std::printf("Describe: %s\n", FITS_GIT_DESCRIBE);
+                std::printf("Build: %s\n", FITS_BUILD_CONFIG);
+                std::printf("Built: %s\n", FITS_BUILD_DATE);
+                std::printf("Renderer: Vulkan 1.3\n");
+                return 0;
+            }
             if (argument == "--list-vulkan") {
                 fits::listVulkanCapabilities();
                 return 0;
@@ -2217,7 +2228,7 @@ int main(int argc, char** argv) {
             else if (argument == "--forest-preview") forestPreview = true;
             else if (argument == "--erosion-atlas") erosionAtlas = true;
             else if (argument == "--help") {
-                spdlog::info("fits [--smoke-test] [--validation] [--pbr] [--visor-preview] [--profile] [--profile-low] [--profile-cave] [--profile-terrain] [--water-preview] [--watershed-preview] [--climate-atlas] [--erosion-atlas] [--surface-preview] [--reference-preview] [--relief-preview] [--planet-view-diagnostics] [--biome-atlas] [--biome-preview] [--forest-preview]\n--pbr enables the detailed multi-layer PBR surface shader (off by default for driver stability)\nEsc opens the visor. RMB+mouse look, WASD fly, Q/E down/up, Shift boost, wheel speed, F1/F2 views, Home ground overlook, F3 LOD colors, F4 cave entrance, F5 cave interior (noclip), 5 cover, 6 morphology, 7 mesh normals, 8 wireframe, 9 face normals, 0 PBR normals, B biome map, PageUp/PageDown biome viewpoints, F11 fullscreen, F12 screenshot");
+                spdlog::info("fits [--version] [--list-vulkan] [--smoke-test] [--validation] [--pbr] [--visor-preview] [--profile] [--profile-low] [--profile-cave] [--profile-terrain] [--water-preview] [--watershed-preview] [--climate-atlas] [--erosion-atlas] [--surface-preview] [--reference-preview] [--relief-preview] [--planet-view-diagnostics] [--biome-atlas] [--biome-preview] [--forest-preview]\n--pbr enables the detailed multi-layer PBR surface shader (off by default for driver stability)\nEsc opens the visor. RMB+mouse look, WASD fly, Q/E down/up, Shift boost, wheel speed, F1/F2 views, Home ground overlook, F3 LOD colors, F4 cave entrance, F5 cave interior (noclip), 5 cover, 6 morphology, 7 mesh normals, 8 wireframe, 9 face normals, 0 PBR normals, B biome map, PageUp/PageDown biome viewpoints, F11 fullscreen, F12 screenshot");
                 return 0;
             } else throw std::runtime_error("Unknown argument: " + std::string(argument));
         }
