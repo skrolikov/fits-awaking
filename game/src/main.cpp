@@ -332,8 +332,10 @@ int runMinimalRepro(fits::VulkanRenderer& renderer, fits::TerrainStreamer& strea
     const double pbrRadius = std::getenv("FITS_PBR_RADIUS") ? std::atof(std::getenv("FITS_PBR_RADIUS")) : 60.0;
     const int samples = std::getenv("FITS_SAMPLES") ? std::atoi(std::getenv("FITS_SAMPLES")) : 30;
 
-    spdlog::info("MINIMAL-REPRO config: tier={} pbrRadius={:.1f}m samples={} resolution=256x256 validation=ON",
-        int(tier), pbrRadius, samples);
+    const int winW = std::getenv("FITS_WIN_W") ? std::atoi(std::getenv("FITS_WIN_W")) : 1280;
+    const int winH = std::getenv("FITS_WIN_H") ? std::atoi(std::getenv("FITS_WIN_H")) : 800;
+    spdlog::info("MINIMAL-REPRO config: tier={} pbrRadius={:.1f}m samples={} resolution={}x{} validation=ON",
+        int(tier), pbrRadius, samples, winW, winH);
 
     auto settings = renderer.graphics();
     settings.setAll(fits::GraphicsTier::High);
@@ -373,7 +375,8 @@ int runMinimalRepro(fits::VulkanRenderer& renderer, fits::TerrainStreamer& strea
         SDL_Delay(2);
     }
 
-    // Steady-state measurement
+    // Steady-state measurement. Any draw failure (including device lost) must
+    // stop the run immediately and not be retried.
     std::vector<double> terrain, total;
     int drawn = 0;
     std::uint32_t maxDetailed = 0;
@@ -381,12 +384,17 @@ int runMinimalRepro(fits::VulkanRenderer& renderer, fits::TerrainStreamer& strea
         pump();
         streamer.request(camera.position);
         if (auto ready = streamer.poll()) renderer.queueTerrain(std::move(ready));
-        if (!renderer.draw(camera, planet)) { SDL_Delay(2); continue; }
+        if (!renderer.draw(camera, planet))
+            throw std::runtime_error("MINIMAL-REPRO aborted at frame " + std::to_string(i) +
+                ": draw failed (possible VK_ERROR_DEVICE_LOST) — stopping, not retrying");
         const auto t = renderer.gpuTimings();
-        if (renderer.gpuMilliseconds() < 0.0) continue;
+        if (renderer.gpuMilliseconds() < 0.0) { SDL_Delay(2); continue; }
         terrain.push_back(t.terrainMs);
         total.push_back(t.totalMs);
         maxDetailed = std::max<std::size_t>(maxDetailed, renderer.terrainStats().detailedDraws);
+        spdlog::info("MINIMAL-REPRO frame {}: terrain={:.2f}ms total={:.2f}ms detailedDraws={} chunks={} tris={}",
+            i, t.terrainMs, t.totalMs, renderer.terrainStats().detailedDraws,
+            renderer.terrainStats().activeChunks, renderer.terrainStats().triangles);
         ++drawn;
     }
     if (drawn < 5) throw std::runtime_error("Minimal repro could not render a stable surface");
@@ -1369,7 +1377,9 @@ int run(bool smoke, bool validation, bool preview, int profile, bool terrainOnly
     }();
     spdlog::info("Planet radius: {} km | adaptive LOD {}-{} | {} chunk budget", planet.radius / 1000, lod.minLevel, lod.maxLevel, lod.maxChunks);
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Fire In The Sky | Planetary Prototype", 1280, 800,
+        SDL_CreateWindow("Fire In The Sky | Planetary Prototype",
+            std::getenv("FITS_WIN_W") ? std::atoi(std::getenv("FITS_WIN_W")) : 1280,
+            std::getenv("FITS_WIN_H") ? std::atoi(std::getenv("FITS_WIN_H")) : 800,
             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY), &SDL_DestroyWindow);
     if (!window) throw std::runtime_error(SDL_GetError());
     fits::VulkanDiagnostics diagnostics;
