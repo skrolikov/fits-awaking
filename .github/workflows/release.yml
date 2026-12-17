@@ -62,9 +62,10 @@ jobs:
           }
           "version=$version" | Out-File -Append $env:GITHUB_OUTPUT
           "config=$config" | Out-File -Append $env:GITHUB_OUTPUT
+          "config_lower=$($config.ToLower())" | Out-File -Append $env:GITHUB_OUTPUT
           "isReleaseTag=$isReleaseTag" | Out-File -Append $env:GITHUB_OUTPUT
           "package_name=FITS-$version-windows-x64" | Out-File -Append $env:GITHUB_OUTPUT
-          "Resolved version=$version config=$config isReleaseTag=$isReleaseTag"
+          "Resolved version=$version config=$config config_lower=$($config.ToLower()) isReleaseTag=$isReleaseTag"
 
       - name: Install Vulkan SDK (glslc + spirv-val, no GPU driver)
         uses: humbletim/install-vulkan-sdk@v1.2
@@ -83,18 +84,18 @@ jobs:
 
       - name: Configure (${{ steps.resolve.outputs.config }})
         run: |
-          $preset = ${{ steps.resolve.outputs.config.ToLower() }}
+          $preset = ${{ steps.resolve.outputs.config_lower }}
           cmake --preset $preset -DFITS_RELEASE_VERSION=${{ steps.resolve.outputs.version }}
 
       - name: Build (${{ steps.resolve.outputs.config }})
-        run: cmake --build --preset ${{ steps.resolve.outputs.config.ToLower() }}
+        run: cmake --build --preset ${{ steps.resolve.outputs.config_lower }}
 
       - name: CPU tests (Catch2)
-        run: ctest --preset ${{ steps.resolve.outputs.config.ToLower() }} --output-on-failure | Tee-Object -FilePath ctest-report.txt
+        run: ctest --preset ${{ steps.resolve.outputs.config_lower }} --output-on-failure | Tee-Object -FilePath ctest-report.txt
 
       - name: Validate all SPIR-V binaries (vulkan1.3)
         run: |
-          $bin = "out/${{ steps.resolve.outputs.config.ToLower() }}/bin/shaders"
+          $bin = "out/${{ steps.resolve.outputs.config_lower }}/bin/shaders"
           $spvs = Get-ChildItem $bin -Filter *.spv
           "Validating $($spvs.Count) SPIR-V binaries (vulkan1.3)"
           $fail = 0
@@ -143,7 +144,7 @@ jobs:
         shell: pwsh
         working-directory: Game
         run: |
-          $cfg = ${{ steps.resolve.outputs.config.ToLower() }}
+          $cfg = ${{ steps.resolve.outputs.config_lower }}
           $src = "out/$cfg/bin"
           $stage = "out/$cfg/package"
           if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -169,7 +170,7 @@ jobs:
         shell: pwsh
         working-directory: Game
         run: |
-          $cfg = ${{ steps.resolve.outputs.config.ToLower() }}
+          $cfg = ${{ steps.resolve.outputs.config_lower }}
           $stage = "out/$cfg/package"
           $zip = "out/$cfg/${{ steps.resolve.outputs.package_name }}.zip"
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
@@ -181,9 +182,9 @@ jobs:
         with:
           name: fits-${{ steps.resolve.outputs.version }}-symbols
           path: |
-            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits.pdb
-            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits_tests.pdb
-            Game/out/${{ steps.resolve.outputs.config.ToLower() }}/bin/fits.ilk
+            Game/out/${{ steps.resolve.outputs.config_lower }}/bin/fits.pdb
+            Game/out/${{ steps.resolve.outputs.config_lower }}/bin/fits_tests.pdb
+            Game/out/${{ steps.resolve.outputs.config_lower }}/bin/fits.ilk
             Game/ctest-report.txt
             Game/spirv-val-report.txt
           retention-days: 90
@@ -192,7 +193,7 @@ jobs:
         if: steps.resolve.outputs.isReleaseTag == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: Game/out/${{ steps.resolve.outputs.config.ToLower() }}/${{ steps.resolve.outputs.package_name }}.zip
+          files: Game/out/${{ steps.resolve.outputs.config_lower }}/${{ steps.resolve.outputs.package_name }}.zip
           body_path: RELEASE_NOTES.md
           draft: false
           prerelease: ${{ contains(steps.resolve.outputs.version, '-') }}
